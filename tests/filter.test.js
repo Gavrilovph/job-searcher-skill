@@ -252,6 +252,68 @@ test('language: non-Latin scripts outside the list are blocked', () => {
   assert.equal(langOf('Frontend Developer', 'Ֆրոնտենդ ծրագրավորող, աշխատանք հեռավար, Vue 3 փորձ առնվազն երկու տարի, թիմում աշխատելու հմտություններ').reason_code, 'vacancy-language:hy');
 });
 
+test('junior profile: senior grade only in normalized seniority (HireHi snippet) blocks', () => {
+  const p = normalizeProfile({ ...AUDIT, job_title: 'frontend developer', experience_level: 'junior' }).profile;
+  const r = evaluate(vacancy('frontend developer typescript / solidjs', 'Описание.', { work_format: 'remote', requirements: { seniority: 'senior' } }), p, NOW);
+  assert.equal(r.blocked_reason, 'seniority-above-profile');
+});
+
+test('seniority: senior/lead titles block two grades below, adjacent grades pass', () => {
+  const junior = normalizeProfile({ ...AUDIT, job_title: 'frontend developer', experience_level: 'junior' }).profile;
+  const mid = normalizeProfile({ ...junior, experience_level: 'mid' }).profile;
+  const expOf = (title, p, over = {}) => crit(evaluate(vacancy(title, 'Описание.', { work_format: 'remote', ...over }), p, NOW), 'experience');
+  for (const t of ['Senior Frontend Developer', 'Sr. Frontend Developer', 'Старший frontend developer', 'Frontend Developer Team Lead'])
+    assert.equal(expOf(t, junior).reason_code, 'seniority-above-profile', t);
+  assert.equal(expOf('Frontend Developer', junior, { requirements: { seniority: 'mid' } }).result, 'pass');
+  assert.equal(expOf('Senior Frontend Developer', mid).result, 'pass');
+  assert.equal(expOf('Lead Frontend Developer', mid).reason_code, 'seniority-above-profile');
+});
+
+// ---------- LLM vetoes (downgrade only) ----------
+
+const VETO_PROFILE = normalizeProfile({ ...AUDIT, job_title: 'frontend developer', experience_level: 'junior', semantic_rules: ['Angular как основной стек, даже если сформулировано мягко'] }).profile;
+const VETO_TEXT = 'Senior Frontend Developer TypeScript / SolidJS. Основной стек — Angular и RxJS.';
+const vetoOf = (rule, action, quote) => ({ rule, action, quote, source_id: 'test_1' });
+const evalVeto = (vetoes, over = {}) => evaluate(vacancy('frontend developer typescript / solidjs', VETO_TEXT, { work_format: 'remote', ...over }), VETO_PROFILE, NOW, vetoes);
+
+test('veto: verified block turns pass into block with the quote kept for audit', () => {
+  assert.equal(evalVeto([]).decision, 'pass');
+  const r = evalVeto([vetoOf('experience_level', 'block', 'Senior Frontend Developer TypeScript')]);
+  assert.equal(r.decision, 'block');
+  assert.equal(r.blocked_reason, 'veto:experience_level');
+  assert.equal(r.vetoes_applied[0].quote, 'Senior Frontend Developer TypeScript');
+  assert.deepEqual(r.criteria.map(c => c.criterion), MANDATORY_CRITERIA);
+});
+
+test('veto: review turns pass into needs_review; free-text semantic_rules are accepted', () => {
+  const r = evalVeto([vetoOf(VETO_PROFILE.semantic_rules[0], 'review', 'Основной стек — Angular и RxJS')]);
+  assert.equal(r.decision, 'needs_review');
+  assert.deepEqual(r.review_reasons, ['veto:' + VETO_PROFILE.semantic_rules[0]]);
+});
+
+test('veto: never lifts or replaces a code block', () => {
+  const r = evalVeto([vetoOf('experience_level', 'review', 'Senior Frontend Developer')], { work_format: 'office' });
+  assert.equal(r.decision, 'block');
+  assert.equal(r.blocked_reason, 'work-format-mismatch:office');
+  assert.deepEqual(r.vetoes_applied, []);
+});
+
+test('veto: a quote not in the text or a rule not in the profile is rejected', () => {
+  const r = evalVeto([
+    vetoOf('experience_level', 'block', '5+ years of commercial experience'),
+    vetoOf('employer_exclusions', 'block', 'Senior Frontend Developer'),
+    vetoOf('свой критерий модели', 'block', 'Senior Frontend Developer'),
+    { ...vetoOf('experience_level', 'block', 'Senior Frontend Developer'), source_id: 'other_snapshot' },
+  ]);
+  assert.equal(r.decision, 'pass');
+  assert.deepEqual(r.vetoes_rejected.map(v => v.reason), ['quote-not-found', 'rule-not-in-profile', 'rule-not-in-profile', 'quote-not-found']);
+});
+
+test('veto: a quote from the listing snippet is verified', () => {
+  const r = evalVeto([vetoOf('experience_level', 'block', 'senior; удалённо')], { description_snippet: 'зп не указана; senior; удалённо' });
+  assert.equal(r.blocked_reason, 'veto:experience_level');
+});
+
 test('employer exclusion matches across legal forms', () => {
   const p = normalizeProfile({ ...AUDIT, employer_exclusions: ['Рога и Копыта'] }).profile;
   const r = evaluate(vacancy('Системный аналитик', 'Описание.', { work_format: 'remote', company: 'ООО «Рога и Копыта»' }), p, NOW);

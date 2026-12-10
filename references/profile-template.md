@@ -37,6 +37,7 @@ user_blockers_tech: []             # block only if required / part of duties
 user_blockers_global: []           # block anywhere in the text
 role_exclusions: []                # block by title
 employer_exclusions: []            # block by company (legal forms ignored)
+semantic_rules: []                 # free-text rules applied by the LLM by meaning, e.g. «Angular as the main stack»; can only downgrade a decision, with a verbatim quote
 show_no_salary: yes
 salary_floor:                      # the skill asks per run if empty
 salary_currency:                   # ISO code, e.g. RUB

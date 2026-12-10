@@ -85,6 +85,16 @@ function pageStatusOf(raw) {
   return 'unchecked';
 }
 
+// Listing cards (HireHi) carry the grade as a separate «; senior;» token while the title omits it.
+const SNIPPET_LEVELS = { intern: 'intern', junior: 'junior', middle: 'mid', senior: 'senior', lead: 'lead' };
+function seniorityFromSnippet(snippet) {
+  for (const token of String(snippet || '').split(';')) {
+    const level = SNIPPET_LEVELS[token.trim().toLowerCase().replace(/\+$/, '')];
+    if (level) return level;
+  }
+  return null;
+}
+
 export class NormalizationError extends Error {
   constructor(index, message) {
     super(`raw[${index}]: ${message}`);
@@ -158,6 +168,7 @@ export function normalizeVacancy(raw, { now = new Date(), index = 0 } = {}) {
       experience_years_min: raw.experience_years_required ?? null,
       english_level: raw.english_level_required ?? null,
       work_permit_countries: raw.work_permit_countries_required ?? null,
+      seniority: raw.seniority ?? seniorityFromSnippet(raw.description_snippet),
     },
     semantic_evidence: raw.semantic_evidence || [],
     raw: raw.raw ?? null,

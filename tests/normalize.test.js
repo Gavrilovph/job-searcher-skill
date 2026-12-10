@@ -27,6 +27,14 @@ test('Threads identity is the post id', () => {
   assert.equal(norm({ platform: 'threads', title: '', url: 'https://www.threads.com/@acc/post/DAbc_1' }).id, 'threads_DAbc_1');
 });
 
+test('seniority is taken from the listing snippet grade token', () => {
+  const v = raw => norm({ platform: 'HireHi', source_vacancy_id: '351722', title: 'frontend developer', ...raw });
+  assert.equal(v({ description_snippet: 'зп не указана; senior; удалённо' }).requirements.seniority, 'senior');
+  assert.equal(v({ description_snippet: 'зп не указана; middle+; удалённо' }).requirements.seniority, 'mid');
+  assert.equal(v({ description_snippet: 'Senior engineers mentor the team' }).requirements.seniority, null);
+  assert.equal(v({ seniority: 'lead', description_snippet: 'зп не указана; senior' }).requirements.seniority, 'lead');
+});
+
 test('record without identity is rejected, not dropped silently', () => {
   const { vacancies, rejected } = normalizeBatch([{ platform: 'somejobs', title: 'x' }, { platform: 'hh.ru', title: 'ok', url: 'https://hh.ru/vacancy/5' }], { now: NOW });
   assert.equal(vacancies.length, 1);
