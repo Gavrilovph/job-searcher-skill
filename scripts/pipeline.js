@@ -28,6 +28,7 @@ export const FILES = Object.freeze({
   normalized: 'normalized_vacancies.json',
   opportunities: 'opportunities.json',
   evidence: 'semantic_evidence.json',
+  vetoes: 'semantic_vetoes.json',
   filtered: 'filtered_vacancies.json',
   enrichment: 'enrichment_queue.json',
   ledger: 'sources_ledger.json',
@@ -92,20 +93,27 @@ export function stepEvaluate(dir, { now, policy, profile }) {
   const evidence = optional(dir, FILES.evidence, {});
   const evidenceErrors = Object.values(evidence).flat().flatMap(e => validate(loadSchema('vacancy').$defs.evidence, e, loadSchema('vacancy')));
   if (evidenceErrors.length) throw new Error(`${FILES.evidence}: ${evidenceErrors.map(e => `${e.path} ${e.message}`).join('; ')}`);
+  // semantic_vetoes.json (optional, written by the LLM after the first evaluate): { "<snapshot id>": [veto, ...] }.
+  const vetoes = optional(dir, FILES.vetoes, {});
+  const vetoErrors = Object.entries(vetoes).flatMap(([id, list]) => (Array.isArray(list) ? list : [list]).flatMap((v, i) => validate(loadSchema('veto'), v, loadSchema('veto'), `$["${id}"][${i}]`)));
+  if (vetoErrors.length) throw new Error(`${FILES.vetoes}: ${vetoErrors.map(e => `${e.path} ${e.message}`).join('; ')}`);
 
   const { examples } = feedbackEffects(loadFeedback(dataDirOf(dir)));
   const results = opportunities.map(o => {
     const opp = attachEvidence(o, evidence);
-    const r = { ...opp, evaluation: evaluate(opp, profile, now) };
+    const oppVetoes = opp.snapshots.flatMap(s => (vetoes[s.id] || []).map(v => ({ ...v, source_id: s.id })));
+    const r = { ...opp, evaluation: evaluate(opp, profile, now, oppVetoes) };
     return { ...r, ranking: rankResult(r, profile, examples) };
   });
   const decisions = results.map(r => r.evaluation);
+  const applied = decisions.flatMap(d => d.vetoes_applied);
   const summary = {
     total: results.length,
     pass: 0, needs_review: 0, block: 0, ...countBy(decisions.map(d => d.decision)),
     blocked_reasons: countBy(decisions.filter(d => d.blocked_reason).map(d => d.blocked_reason)),
     review_reasons: countBy(decisions.flatMap(d => d.review_reasons)),
     readiness: countBy(results.filter(r => r.ranking).map(r => r.ranking.readiness)),
+    vetoed: { block: applied.filter(v => v.action === 'block').length, review: applied.filter(v => v.action === 'review').length, rejected: decisions.flatMap(d => d.vetoes_rejected).length },
   };
   writeJson(dir, FILES.filtered, { schema_version: 1, generated_at: now.toISOString(), policy, summary, results });
   return summary;

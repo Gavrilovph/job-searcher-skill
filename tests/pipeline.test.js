@@ -88,6 +88,22 @@ test('semantic_evidence.json is attached by vacancy id and validated', () => {
   assert.throws(() => runPipeline('evaluate', dir, { now: NOW }), /classification/);
 });
 
+test('semantic_vetoes.json downgrades by snapshot id, is counted and validated', () => {
+  const dir = freshRun();
+  writeFileSync(join(dir, FILES.vetoes), JSON.stringify({
+    hh_1001: [{ rule: 'work_format', action: 'block', quote: 'Удалённо, из любой точки' }],
+    hh_1003: [{ rule: 'role_exclusions', action: 'block', quote: 'нет такой цитаты' }],
+  }));
+  const out = runPipeline('all', dir, { now: NOW });
+  const r = byId(dir, 'src:hh:1001').evaluation;
+  assert.equal(r.decision, 'block');
+  assert.equal(r.blocked_reason, 'veto:work_format');
+  assert.deepEqual(out.evaluate.vetoed, { block: 1, review: 0, rejected: 1 });
+
+  writeFileSync(join(dir, FILES.vetoes), JSON.stringify({ hh_1001: [{ rule: 'work_format', action: 'pass', quote: 'x' }] }));
+  assert.throws(() => runPipeline('evaluate', dir, { now: NOW }), /action/);
+});
+
 test('policy gate refuses non-search_only modes', () => {
   assert.throws(() => policyOf({ ...loadPermissions(), execution_mode: 'auto_apply' }), PolicyError);
   assert.throws(() => runPipeline('all', freshRun(), { now: NOW, permissions: { execution_mode: 'auto_apply', permissions: {} } }), PolicyError);

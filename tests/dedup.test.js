@@ -170,3 +170,36 @@ test('history: dismissed via legacy manual_reviewed, fuzzy history is only a pos
   assert.equal(byId.hh_32.seen_before, false);
   assert.equal(byId.hh_32.history_possible_matches.length, 1);
 });
+
+// ---------- Telegram / Threads reposts ----------
+
+const REPLIKA = 'Replika is a popular service (a virtual AI companion and chatbot) developed by the American technology company Luka, Inc.\nRemote work (CET hours). Flexible job schedule.\nJob description on LinkedIn.';
+const tg = (link, description, o = {}) => v({ platform: 'telegram', tg_message_link: link, title: 'Frontend Engineer, Web Funnels', company: null, full_description: description, posted_date: '2026-12-09T16:32:01Z', ...o });
+
+test('reposts without a company merge by near-identical post text (text_match)', () => {
+  const { opportunities } = run([
+    tg('https://t.me/forfrontend/7510', `Frontend Engineer, Web Funnels\n${REPLIKA} [https://www.linkedin.com/jobs/view/4481641172/]`),
+    tg('https://t.me/frontend_remote/28866', `💼 Frontend Engineer, Web Funnels\n\n📝 Job Details:\nFrontend Engineer, Web Funnels\n${REPLIKA}\n\n👉 APPLY via Telegram`, { posted_date: '2026-12-09T16:41:39Z' }),
+    tg('https://t.me/frontend_remote/28867', `💼 Frontend Engineer, Web Funnels\n\n📝 Job Details:\nFrontend Engineer, Web Funnels\n${REPLIKA}\n\n👉 APPLY via Telegram`, { posted_date: '2026-12-09T16:41:45Z' }),
+  ]);
+  assert.equal(opportunities.length, 1);
+  assert.equal(opportunities[0].dedup_confidence, 'text_match');
+  assert.equal(opportunities[0].member_ids.length, 3);
+});
+
+test('digest posts with the same title but different content stay separate', () => {
+  const digest = list => `Дайджест remote front-end вакансий\n${list}`;
+  const { opportunities } = run([
+    tg('https://t.me/findmyremote_frontend/1042', digest('Vue developer в Acme, React engineer в Globex, Angular lead в Initech'), { title: 'Дайджест remote front-end вакансий' }),
+    tg('https://t.me/findmyremote_frontend/1044', digest('Svelte разработчик в Umbrella, Next.js инженер в Hooli, Nuxt мидл в Stark'), { title: 'Дайджест remote front-end вакансий' }),
+  ]);
+  assert.equal(opportunities.length, 2);
+});
+
+test('reposts linking different LinkedIn vacancies are not merged', () => {
+  const { opportunities } = run([
+    tg('https://t.me/forfrontend/7510', `${REPLIKA} https://www.linkedin.com/jobs/view/4481641172/`),
+    tg('https://t.me/frontend_remote/28866', `${REPLIKA} https://www.linkedin.com/jobs/view/4481649999/`),
+  ]);
+  assert.equal(opportunities.length, 2);
+});

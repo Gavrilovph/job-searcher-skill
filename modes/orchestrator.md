@@ -28,6 +28,9 @@ Orchestrator (this file + SKILL.md universal rules)
     ├─► CLI — node scripts/pipeline.js evaluate <run_dir>
     │       Output → filtered_vacancies.json (decision per opportunity + summary)
     │
+    ├─► Agent 2c — VETO       (references/filters.md «LLM vetoes»), optional; downgrade only
+    │       Output → runs/<run_id>/semantic_vetoes.json, then CLI evaluate again
+    │
     ├─► Agent 3 — DRAFTS      required for every pass (references/cover-letter.md), nothing is sent
     │       Output → apply_results.json (action: "manual_required", drafts only)
     │
@@ -44,7 +47,7 @@ Orchestrator (this file + SKILL.md universal rules)
 
 Prefer Cursor `Task` subagents for Agents 1, 2, 4. Pass data via files under `job-searcher-data/runs/<run_id>/` (`run_id` = `YYYY-MM-DD`, suffix `-2`, `-3` for re-runs), not only in-chat variables. If subagents are unavailable, run phases sequentially in one session but still write the JSON handoffs and load only the needed mode file(s) per phase.
 
-**Decisions are made only by the CLI.** Agents never set `pass/block` themselves and never edit CLI outputs.
+**Decisions are made only by the CLI.** Agents never set `pass/block` themselves and never edit CLI outputs. The only agent influence on a decision is a veto in `semantic_vetoes.json`: it can only downgrade (`pass`/`needs_review` → `needs_review`/`block`), is applied by the CLI, and needs a verbatim quote plus a profile rule.
 
 ---
 
@@ -85,6 +88,7 @@ All files live in `runs/<run_id>/`. Schemas: `schemas/*.schema.json`.
 | `normalized_vacancies.json` | CLI `normalize` | `{vacancies[] (schemas/vacancy.schema.json), rejected[{index, error, raw}]}` |
 | `opportunities.json` | CLI `dedup` | `{stats, opportunities[]}` — see `references/dedup.md` |
 | `semantic_evidence.json` | Agent 2 (optional) | `{"<vacancy id>": [evidence]}`, evidence = `$defs.evidence` of the vacancy schema |
+| `semantic_vetoes.json` | Agent 2c (optional) | `{"<snapshot id>": [veto]}`, veto = `schemas/veto.schema.json` `{rule, action: review\|block, quote}` |
 | `filtered_vacancies.json` | CLI `evaluate` | `schemas/filtered.schema.json`: `{policy, summary, results[{...opportunity, evaluation}]}` — see `references/filters.md` |
 | `sources_ledger.json` | Agent 1 | `schemas/sources-ledger.schema.json`: per-source status + `manual_actions[]` |
 | `apply_results.json` | Agent 3 (required when there is a `pass`) | `schemas/apply-results.schema.json`: drafts only, every send flag `false` |
@@ -190,6 +194,9 @@ Load: `references/filters.md`. Read `opportunities.json`; for unclear blocker po
 
 **Step 2b — CLI evaluate**  
 `node …/scripts/pipeline.js evaluate <run_dir>`. Exit ≠ 0 → stop and report the stderr message.
+
+**Step 2c — Agent 2c (Veto, optional)**  
+Load: `references/filters.md` «LLM vetoes». Read every `pass` and `needs_review` result of `filtered_vacancies.json` (title, `description_snippet`, full description of each snapshot) against the profile rules: `semantic_rules` and, by meaning, `role_exclusions`, `experience_level`, `user_blockers_tech`, `user_blockers_global`, `geo_exclusions`, `work_format`. When a vacancy violates a rule that the code missed (grade only in the text, a blocker stack worded loosely, a role named only in the description), write `semantic_vetoes.json` keyed by snapshot id: `{rule, action: "block" | "review", quote}`. `rule` is the exact `semantic_rules` string or the field name; `quote` is copied verbatim from that snapshot. Use `review` when the text is suggestive but not explicit. Never write a veto to lift a block — there is no such action. Then run `pipeline.js evaluate` again; check `summary.vetoed.rejected` and fix or drop rejected vetoes (`quote-not-found`, `rule-not-in-profile`).
 
 **Step 3 — Agent 3 (Drafts, required)**  
 Load: `references/cover-letter.md`. Write `apply_results.json` with a draft for **every** `pass` opportunity, optionally for chosen `needs_review` ones (no send). The report fails if a `pass` has no draft. The texts appear in the report section «Черновики писем».

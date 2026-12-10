@@ -6,6 +6,16 @@
 
 - **LLM (Agent 1 collector)** extracts fields and, when useful, `semantic_evidence[]` — `{criterion, term, classification: required|optional|negated|ambiguous|unknown|context, quote, confidence}`. The `quote` must be copied verbatim from the page.
 - **Code** decides. Evidence is used only if its `quote` is found in the snapshot text; otherwise the criterion goes to review (`evidence-quote-not-found`).
+- **LLM (Agent 2c veto)** may only downgrade the code's decision — see «LLM vetoes».
+
+## LLM vetoes
+
+The code catches only patterns it knows; the LLM reads `pass` / `needs_review` results by meaning and may veto them in `runs/<run_id>/semantic_vetoes.json`: `{"<snapshot id>": [{rule, action: "block" | "review", quote}]}` (`schemas/veto.schema.json`).
+
+- `rule` — an exact string from the profile's `semantic_rules` (free-text rules) or the name of a configured profile field applied by meaning: `role_exclusions`, `experience_level`, `user_blockers_tech`, `user_blockers_global`, `geo_exclusions`, `work_format`. Anything else → rejected `rule-not-in-profile`.
+- `quote` — verbatim from that snapshot's title, `description_snippet` or description; not found → rejected `quote-not-found`.
+- Effect (after the 12 criteria, which stay unchanged): verified `block` turns `pass` / `needs_review` into `block` with `blocked_reason: veto:<rule>`; verified `review` turns `pass` into `needs_review` and adds `veto:<rule>` to `review_reasons`. A code `block` is never changed — a veto cannot lift anything.
+- Audit: `evaluation.vetoes_applied[]` (vetoes that changed the decision or added a reason) and `evaluation.vetoes_rejected[]` (with `reason`); `summary.vetoed: {block, review, rejected}`. The report shows the quote next to the reason.
 
 ## Input
 
@@ -27,6 +37,7 @@
 | `work_permit_countries` | work_permit | — |
 | `english_level` | english | — |
 | `vacancy_languages` (ISO 639-1, e.g. `[ru, en]`) | language | — |
+| `semantic_rules` (free text) | LLM vetoes only | — |
 
 A term present in both global and tech lists acts as global (a warning is emitted).
 
@@ -37,6 +48,7 @@ A term present in both global and tech lists acts as global (a warning is emitte
   blocked_reason,           // reason_code of the first blocking criterion, or null
   review_reasons[],         // reason_code of every review/incomplete criterion
   criteria[{ criterion, result: pass|block|review|skip, reason_code, evidence, source_id, complete }],
+  vetoes_applied[], vetoes_rejected[],   // «LLM vetoes»
   evaluated_at }
 ```
 
@@ -48,7 +60,7 @@ A term present in both global and tech lists acts as global (a warning is emitte
 
 | Criterion | Block | Review | Pass / skip |
 |---|---|---|---|
-| experience | `probation-hh` (hh employment type); `intern` / `junior` in title when `experience_level` ≠ junior | required years > `experience_years` | otherwise |
+| experience | `probation-hh` (hh employment type); `intern` / `junior` in title when `experience_level` ≠ junior; `seniority-above-profile` when `requirements.seniority` (from the listing snippet grade token) or a senior/lead title is ≥ 2 grades above `experience_level` | required years > `experience_years` | otherwise |
 | role | `role-excluded:X` (title, list order); `role-mismatch` (title has none of keywords/job_title/aliases, with Russian inflections) | no title: role found in text (`role-inferred-from-text`) or not (`role-unknown-no-title`, incomplete) | match; skip if no keywords |
 | geo | `RU-only` (non-negated phrase); `geo-excluded:X` (all `countries` excluded, or office/hybrid in an excluded country); `geo-not-included` | inclusions set but eligibility unknown → `eligible_countries_unknown` | worldwide / included country |
 | work_format | `work-format-mismatch:F` | format not stated or remote+office both | match; skip if not configured |
@@ -114,4 +126,5 @@ Phrases: «удалённо по/из России/РФ», «на террито
 - Nov 2026 #2, #3–5: RU-only phrasings, filter ordering → criteria are independent and all evaluated.
 - Nov 2026 #6: tech blocker in «Будет плюсом» → section + sentence markers.
 - Dec 2026: «удалённо по РФ» only in the HireHi card snippet; Angular in an inline «Требования:» of a one-line description read as optional because of a later «Будет плюсом:» → snippet in geo, inline headings, section-bounded sentences.
+- Dec 2026: HireHi title without «Senior» (grade only in the «; senior;» snippet token) passed a junior profile; `role_exclusions` and the junior check looked at the title only → `requirements.seniority` + `seniority-above-profile`.
 - Dec 2026 (audit P0-04): «будет плюсом, не обязательно» without headings, «не только в России», null description, unchecked salary/format/permit/English → covered by `evaluate()` and tests.

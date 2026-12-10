@@ -79,12 +79,29 @@ function classifyOccurrence(hit) {
 
 // ---------- criteria ----------
 
+const LEVEL_RANK = { intern: 0, junior: 1, mid: 2, senior: 3, lead: 4 };
+const LEAD_TITLE = /(?<![\p{L}\p{N}])(lead|team\s*lead|tech\s*lead|тимлид|техлид|principal|staff\s+engineer|ведущ\p{L}*)(?![\p{L}\p{N}])/iu;
+const SENIOR_TITLE = /(?<![\p{L}\p{N}])(senior|sr\.?|сеньор|синьор|старш\p{L}*)(?![\p{L}\p{N}])/iu;
+const titleLevel = title => (LEAD_TITLE.test(title) ? 'lead' : SENIOR_TITLE.test(title) ? 'senior' : null);
+
 function experience(o, p, docs) {
   if (o.requirements?.employment_type === 'probation') return res('experience', 'block', 'probation-hh', { source_id: o.id });
   if (p.experience_level && p.experience_level !== 'junior') {
     for (const d of docs) {
       if (/стажировк|стажер|стажером|ученик|ищем\s+стаж/iu.test(d.title)) return res('experience', 'block', 'intern', { evidence: d.title, source_id: d.id });
       if (/(?<![\p{L}\p{N}])(junior|intern|trainee|apprentice|джун|джуниор)(?![\p{L}\p{N}])|младш\p{L}*\s+аналитик/iu.test(d.title)) return res('experience', 'block', 'junior', { evidence: d.title, source_id: d.id });
+    }
+  }
+  // Two or more grades above the profile (junior → senior, mid → lead) is out of reach.
+  const profileRank = LEVEL_RANK[p.experience_level];
+  if (profileRank != null) {
+    for (const s of o.snapshots?.length ? o.snapshots : [o]) {
+      const level = s.requirements?.seniority;
+      if (LEVEL_RANK[level] - profileRank >= 2) return res('experience', 'block', 'seniority-above-profile', { evidence: `seniority: ${level}`, source_id: s.id });
+    }
+    for (const d of docs) {
+      const level = d.title && titleLevel(d.title);
+      if (level && LEVEL_RANK[level] - profileRank >= 2) return res('experience', 'block', 'seniority-above-profile', { evidence: d.title, source_id: d.id });
     }
   }
   if (p.experience_years != null) {
@@ -420,10 +437,31 @@ function language(o, p, docs) {
   return res('language', 'block', 'vacancy-language:' + top, { evidence: docs.find(d => d.description)?.description.slice(0, 120) || docs[0].title, source_id: o.id });
 }
 
+// ---------- LLM vetoes (downgrade only) ----------
+
+// Profile fields the LLM may apply by meaning, besides the free-text `semantic_rules`.
+export const VETO_PROFILE_FIELDS = Object.freeze(['role_exclusions', 'experience_level', 'user_blockers_tech', 'user_blockers_global', 'geo_exclusions', 'work_format']);
+const configured = v => (Array.isArray(v) ? v.length > 0 : v != null && v !== '');
+const vetoRules = p => new Set([...(p.semantic_rules || []), ...VETO_PROFILE_FIELDS.filter(f => configured(p[f]))]);
+
+// vetoes: [{ rule, action, quote, source_id }]. Accepted only for a profile rule and a quote found verbatim in that snapshot.
+function checkVetoes(docs, p, vetoes) {
+  const rules = vetoRules(p), applied = [], rejected = [];
+  for (const v of vetoes) {
+    const d = docs.find(x => x.id === v.source_id);
+    const q = flat(v.quote).replace(/^…|…$/g, '');
+    if (!rules.has(v.rule)) rejected.push({ ...v, reason: 'rule-not-in-profile' });
+    else if (!d || !q || !flat(`${d.title}\n${d.description || ''}\n${d.snippet || ''}`).includes(q)) rejected.push({ ...v, reason: 'quote-not-found' });
+    else applied.push(v);
+  }
+  return { applied, rejected };
+}
+
 // ---------- entry point ----------
 
 // o: an opportunity from dedupVacancies() (or a normalized vacancy). p: normalized profile (scripts/profile.js).
-export function evaluate(o, p, now = new Date()) {
+// vetoes can only turn pass/needs_review into needs_review/block; they never lift a block.
+export function evaluate(o, p, now = new Date(), vetoes = []) {
   const docs = docsOf(o);
   const criteria = [
     experience(o, p, docs), role(o, p, docs), geo(o, p, docs), workFormat(o, p, docs), salary(o, p),
@@ -432,12 +470,17 @@ export function evaluate(o, p, now = new Date()) {
   ];
   const blocks = criteria.filter(c => c.result === 'block');
   const reviews = criteria.filter(c => c.result === 'review' || !c.complete);
-  const decision = blocks.length ? 'block' : reviews.length ? 'needs_review' : 'pass';
+  const { applied, rejected } = checkVetoes(docs, p, vetoes);
+  const vetoBlocks = blocks.length ? [] : applied.filter(v => v.action === 'block');
+  const vetoReviews = blocks.length || vetoBlocks.length ? [] : applied.filter(v => v.action === 'review');
+  const decision = blocks.length || vetoBlocks.length ? 'block' : reviews.length || vetoReviews.length ? 'needs_review' : 'pass';
   return {
     decision,
-    blocked_reason: blocks[0]?.reason_code || null,
-    review_reasons: reviews.map(c => c.reason_code),
+    blocked_reason: blocks[0]?.reason_code || (vetoBlocks.length ? 'veto:' + vetoBlocks[0].rule : null),
+    review_reasons: [...reviews.map(c => c.reason_code), ...vetoReviews.map(v => 'veto:' + v.rule)],
     criteria,
+    vetoes_applied: [...vetoBlocks, ...vetoReviews],
+    vetoes_rejected: rejected,
     evaluated_at: now.toISOString(),
   };
 }

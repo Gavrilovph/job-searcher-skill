@@ -1,0 +1,12 @@
+{
+  "$id": "veto",
+  "description": "One item of semantic_vetoes.json ({ \"<snapshot id>\": [veto, ...] }), written by the LLM. A veto can only downgrade the evaluate() decision; it is applied only when `quote` occurs verbatim in the snapshot and `rule` names a profile rule (see references/filters.md «LLM vetoes»).",
+  "type": "object",
+  "required": ["rule", "action", "quote"],
+  "additionalProperties": false,
+  "properties": {
+    "rule": { "type": "string", "minLength": 1 },
+    "action": { "enum": ["review", "block"] },
+    "quote": { "type": "string", "minLength": 1 }
+  }
+}

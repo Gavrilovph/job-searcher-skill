@@ -91,6 +91,34 @@ export function similarity(a, b) {
   return { score, signals, contradictions };
 }
 
+// ---------- reposts (Telegram / Threads) ----------
+
+// Channels repost one vacancy as separate posts, often without a company; the post text is the only proof.
+// Measured on real runs: reposts 0.85–0.99, digests and template posts of different vacancies ≤ 0.83.
+const POST_KINDS = new Set(['telegram', 'threads']);
+const REPOST_TEXT_SIM = 0.85;
+const REPOST_MAX_DAYS = 7;
+const JOB_LINKS = [
+  ['linkedin', /linkedin\.com\/jobs\/view\/(\d+)/gi],
+  ['hirehi', /hirehi\.ru\/[^\s)\]]*?-(\d+)(?!\d)/gi],
+  ['hh', /(?:hh\.(?:ru|kz|uz|ge|am)|rabota\.by)\/vacancy\/(\d+)/gi],
+];
+
+export const cleanPostText = s => normText(String(s || '').replace(/https?:\/\/\S+/g, ' ').replace(/\[[^\]]*\]/g, ' ').replace(/[^\p{L}\p{N}\s]/gu, ' '));
+const jobLinks = v => new Set(JOB_LINKS.flatMap(([site, re]) => [...String(v.description || '').matchAll(re)].map(m => `${site}:${m[1]}`)));
+
+export function isRepost(a, b) {
+  if (!POST_KINDS.has(a.source_kind) || !POST_KINDS.has(b.source_kind)) return false;
+  const ta = normText(a.title);
+  if (!ta || ta !== normText(b.title) || !a.published_at || !b.published_at) return false;
+  if (Math.abs(Date.parse(a.published_at) - Date.parse(b.published_at)) / 86400000 > REPOST_MAX_DAYS) return false;
+  const ca = normCompany(a.company), cb = normCompany(b.company);
+  if (ca && cb && ca !== cb) return false;
+  const la = jobLinks(a), lb = jobLinks(b);
+  if (la.size && lb.size && ![...la].some(k => lb.has(k))) return false;
+  return trigramSim(cleanPostText(a.description), cleanPostText(b.description)) >= REPOST_TEXT_SIM;
+}
+
 // ---------- representative choice (order-independent) ----------
 
 const KIND_RANK = { platform: 0, telegram: 1, threads: 1 };
@@ -196,6 +224,13 @@ export function dedupVacancies(vacancies, history = [], links = { same: [], diff
     const ids = owners.get(k);
     for (let i = 1; i < ids.length; i++) join(ids[0], ids[i], k);
   }
+  const textLinked = new Set();
+  const posts = records.filter(r => POST_KINDS.has(r.source_kind));
+  for (let i = 0; i < posts.length; i++) for (let j = i + 1; j < posts.length; j++) {
+    const a = posts[i], b = posts[j];
+    if (uf.find(a.id) === uf.find(b.id) || !isRepost(a, b)) continue;
+    if (join(a.id, b.id, `repost:${a.id}|${b.id}`)) { textLinked.add(a.id); textLinked.add(b.id); }
+  }
   const userLinked = new Set();
   for (const [x, y] of links.same) {
     const a = owners.get(x)?.[0], b = owners.get(y)?.[0];
@@ -225,7 +260,7 @@ export function dedupVacancies(vacancies, history = [], links = { same: [], diff
       published_at_earliest: pubs[0] || null,
       source_posted_at_latest: reposts.at(-1) || null,
       conflicts: conflictsOf(members),
-      dedup_confidence: members.length > 1 ? (members.some(m => userLinked.has(m.id)) ? 'user_confirmed' : 'confirmed') : null,
+      dedup_confidence: members.length > 1 ? (members.some(m => userLinked.has(m.id)) ? 'user_confirmed' : members.some(m => textLinked.has(m.id)) ? 'text_match' : 'confirmed') : null,
       possible_duplicates: [],
       seen_before: matched.length > 0,
       seen_before_keys: matched.flatMap(h => h.keys.filter(k => keys.includes(k))),

@@ -28,6 +28,8 @@ export function normalizeProfile(input) {
   for (const f of ['keywords', 'role_aliases', 'geo_exclusions', 'user_blockers_tech', 'user_blockers_global', 'role_exclusions', 'employer_exclusions', 'work_permit_countries', 'cover_letter_title_exclusions', 'skills']) {
     if (p[f] != null) p[f] = asList(p[f]);
   }
+  // Free-text rules may contain commas, so a string is one rule, not a comma list.
+  if (p.semantic_rules != null) p.semantic_rules = [].concat(p.semantic_rules).map(s => String(s).trim()).filter(Boolean);
   if (typeof p.geo_inclusions === 'string') p.geo_inclusions = /^(any|любые?|все)$/i.test(p.geo_inclusions.trim()) ? [] : asList(p.geo_inclusions);
   if (typeof p.work_format === 'string') p.work_format = asList(p.work_format.toLowerCase().replace(/\s*\/\s*/g, ','));
   for (const f of ['show_no_salary', 'salary_gross']) if (p[f] != null) p[f] = asBool(p[f]);

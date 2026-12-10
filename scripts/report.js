@@ -35,11 +35,18 @@ const LABELS = {
   'possible-duplicate': 'возможный дубль', 'work-permit-required': 'нужно разрешение на работу',
   'english-above-profile': 'нужен английский', 'experience-above-profile': 'требуемый опыт выше',
   'vacancy-language': 'язык вакансии', 'language-required': 'требуется язык',
+  'seniority-above-profile': 'грейд выше профиля', veto: 'по правилу профиля (модель)',
 };
 export const labelOf = code => {
   const i = code.indexOf(':');
   const [head, tail] = i === -1 ? [code, null] : [code.slice(0, i), code.slice(i + 1)];
   return (LABELS[head] || head) + (tail ? `: ${tail}` : '');
+};
+
+// A veto reason is shown with its verified quote, so every LLM downgrade can be checked from the report.
+const reasonOf = (r, code) => {
+  const v = code.startsWith('veto:') && (r.evaluation.vetoes_applied || []).find(x => 'veto:' + x.rule === code);
+  return v ? `${labelOf(code)} — «${v.quote}»` : labelOf(code);
 };
 
 const STATUS_RU = { checked: 'проверен', partial: 'проверен частично', unavailable: 'недоступен', unsupported: 'не поддерживает нужный поиск', not_checked: 'не проверен', not_scheduled: 'не по расписанию' };
@@ -72,7 +79,7 @@ function howToApply(r, letterNo) {
   if (contacts.length) parts.push(cell(`контакт: ${contacts.join(', ')}`));
   if (letterNo) parts.push(`[письмо ↓${letterNo}](#${letterAnchor(letterNo)})`);
   if (r.seen_before) parts.push(cell('👁 уже встречалась'));
-  if (r.evaluation.decision === 'needs_review') parts.push(cell(`⚠️ проверить: ${r.evaluation.review_reasons.map(labelOf).join('; ')}`));
+  if (r.evaluation.decision === 'needs_review') parts.push(cell(`⚠️ проверить: ${r.evaluation.review_reasons.map(c => reasonOf(r, c)).join('; ')}`));
   return parts.length ? parts.join(' · ') : 'через страницу вакансии';
 }
 
@@ -139,7 +146,7 @@ export function renderReport(m) {
     ...m.sources.filter(s => ['unavailable', 'not_checked', 'partial'].includes(s.status)).map(s => `Проверить вручную ${link(s.name, s.url)}: ${STATUS_RU[s.status]}${s.reason ? ` — ${s.reason}` : ''}`),
   ];
 
-  const blockedRows = m.blockedShown.map(r => [cell(platformOf(r)), cell(r.company), link(r.title || '(без заголовка)', linkOf(r)), cell(labelOf(r.evaluation.blocked_reason))]);
+  const blockedRows = m.blockedShown.map(r => [cell(platformOf(r)), cell(r.company), link(r.title || '(без заголовка)', linkOf(r)), cell(reasonOf(r, r.evaluation.blocked_reason))]);
   const hiddenNote = Object.keys(hiddenCounts).length ? `Не показаны: ${Object.entries(hiddenCounts).map(([k, n]) => `${labelOf(k)} — ${n}`).join(', ')}.` : null;
 
   const values = {
