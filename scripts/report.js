@@ -80,7 +80,7 @@ const renderLetter = ({ n, r, text }) => [
   `<a id="${letterAnchor(n)}"></a>`,
   `### ${n}. ${cell(r.company)} — ${link(r.title || '(без заголовка)', linkOf(r))}`,
   '',
-  text.trim().split('\n').map(l => (l.trim() ? `> ${l.trim()}` : '>')).join('\n'),
+  text.trim(),
 ].join('\n');
 
 const dateParts = (now, timeZone) => {

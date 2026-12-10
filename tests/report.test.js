@@ -69,8 +69,9 @@ test('manual rows do not repeat the vacancy link; no route -> «через ст�
 test('«Черновики писем»: one entry per draft with anchor, title link and quoted text', () => {
   const { markdown } = generateReport(evaluated().inputs);
   const section = markdown.split('## Черновики писем [2]\n')[1].split('\n## ')[0];
-  assert.match(section, /^<a id="letter-1"><\/a>\n### 1\. .+ — \[Системный аналитик\]\(https:\/\/hh\.ru\/vacancy\/1001\)\n\n> Здравствуйте! \.\.\./);
-  assert.match(section, /<a id="letter-2"><\/a>\n### 2\. .+\n\n> Hello, team!\n> I am a product analyst\./);
+  assert.match(section, /^<a id="letter-1"><\/a>\n### 1\. .+ — \[Системный аналитик\]\(https:\/\/hh\.ru\/vacancy\/1001\)\n\nЗдравствуйте! \.\.\./);
+  assert.match(section, /<a id="letter-2"><\/a>\n### 2\. .+\n\nHello, team!\nI am a product analyst\./);
+  assert.doesNotMatch(section, /^> /m);
 });
 
 test('every pass needs a cover letter draft', () => {

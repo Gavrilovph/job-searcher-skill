@@ -19,7 +19,7 @@ Inputs (all validated; exit 2 on any violation — fix the data, never bypass):
 | Авто-отклики [0] | Stage 1: always «Нет вакансий» |
 | TG-сообщения отправлены [0] | Stage 1: always «Нет вакансий» |
 | Требуют ручного отклика [N] | Платформа \| Компания \| Должность \| Как откликнуться \| Свежесть — every `pass` and `needs_review` (pass first). the vacancy link lives only in «Должность»; «Как откликнуться» holds contacts, «письмо ↓N» (anchor to the draft), «👁 уже встречалась», `needs_review` reasons «⚠️ проверить: …», or «через страницу вакансии» when there is nothing else |
-| Черновики писем [N] | one entry per draft in table order: `<a id="letter-N"></a>`, `### N. Компания — [Должность](url)`, the draft text as a blockquote; «Нет черновиков» when empty |
+| Черновики писем [N] | one entry per draft in table order: `<a id="letter-N"></a>`, `### N. Компания — [Должность](url)`, the draft text as is (no quote markers); «Нет черновиков» when empty |
 | Заблокированы / Plus [N] | Платформа \| Компания \| Должность \| Причина — blocks with a readable reason; RU-only, stale/closed, already applied and dismissed are only counted («Не показаны: …») |
 | Новые платформы — результаты поиска | non-blocked vacancies from ledger sources with `new_platform: true` |
 | Что сделать вручную | `manual_actions[]` + every `unavailable` / `not_checked` / `partial` source |
