@@ -1,0 +1,63 @@
+{
+  "$id": "vacancy",
+  "description": "Normalized vacancy (output of normalize.js, input of dedup/evaluate). Every timestamp has one meaning; see references/freshness.md.",
+  "type": "object",
+  "required": ["schema_version", "id", "source_id", "source_vacancy_id", "source_kind", "title", "discovered_at", "work_format", "date_issues", "availability", "contacts", "semantic_evidence"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "id": { "type": "string", "minLength": 3 },
+    "source_id": { "type": "string", "minLength": 1 },
+    "source_domain": { "type": ["string", "null"] },
+    "source_vacancy_id": { "type": "string", "minLength": 1 },
+    "source_kind": { "enum": ["platform", "telegram", "threads"] },
+    "platform": { "type": "string" },
+    "title": { "type": "string" },
+    "company": { "type": ["string", "null"] },
+    "url": { "type": ["string", "null"] },
+    "post_url": { "type": ["string", "null"] },
+    "tg_message_link": { "type": ["string", "null"] },
+    "source_channel": { "type": ["string", "null"] },
+    "is_repost": { "type": "boolean" },
+    "location": { "type": ["string", "null"] },
+    "countries": { "type": "array", "items": { "type": "string" } },
+    "work_format": { "enum": ["remote", "office", "hybrid", "unknown"] },
+    "salary": { "type": ["object", "null"], "properties": {
+      "min": { "type": ["number", "null"], "minimum": 0 },
+      "max": { "type": ["number", "null"], "minimum": 0 },
+      "currency": { "type": ["string", "null"], "pattern": "^[A-Z]{3}$" },
+      "period": { "enum": ["month", "year", "day", "hour", "project", null] },
+      "gross": { "type": ["boolean", "null"] }
+    } },
+    "description": { "type": ["string", "null"] },
+    "description_snippet": { "type": ["string", "null"] },
+    "published_at": { "type": ["string", "null"], "format": "date-time" },
+    "source_posted_at": { "type": ["string", "null"], "format": "date-time" },
+    "updated_at": { "type": ["string", "null"], "format": "date-time" },
+    "discovered_at": { "type": "string", "format": "date-time" },
+    "verified_at": { "type": ["string", "null"], "format": "date-time" },
+    "date_issues": { "type": "array", "items": { "type": "object", "required": ["field", "value", "issue"] } },
+    "availability": { "type": "object", "required": ["closed_signal", "page_status"], "properties": {
+      "closed_signal": { "type": ["boolean", "null"] },
+      "page_status": { "enum": ["ok", "not_found", "error", "unchecked"] }
+    } },
+    "contacts": { "type": "array", "items": { "type": "object", "required": ["type", "value"] } },
+    "ats_requisition_id": { "type": ["string", "null"] },
+    "canonical_url_verified": { "type": "boolean" },
+    "requirements": { "type": "object" },
+    "semantic_evidence": { "type": "array", "items": { "$ref": "#/$defs/evidence" } },
+    "raw": { "type": ["object", "null"] }
+  },
+  "$defs": {
+    "evidence": {
+      "type": "object",
+      "required": ["criterion", "term", "classification", "quote"],
+      "properties": {
+        "criterion": { "enum": ["tech_blocker", "global_blocker", "geo", "work_format", "experience", "english", "work_permit", "role"] },
+        "term": { "type": "string" },
+        "classification": { "enum": ["required", "optional", "negated", "ambiguous", "unknown", "context"] },
+        "quote": { "type": "string" },
+        "confidence": { "enum": ["high", "medium", "low"] }
+      }
+    }
+  }
+}

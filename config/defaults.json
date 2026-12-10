@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "max_vacancy_age_days": 30,
+  "telegram_vacancy_max_age_days": 30,
+  "threads_vacancy_max_age_days": 30,
+  "pending_item_max_age_days": 60,
+  "future_date_tolerance_minutes": 5,
+  "discovery_interval_days": 7,
+  "threads_first_run_days": 30,
+  "threads_overlap_days": 3,
+  "telegram_overlap_posts": 20,
+  "first_run_days": 30,
+  "daily_overlap_days": 3,
+  "full_rescan_interval_days": 7,
+  "batch_size": 20,
+  "show_no_salary": true,
+  "timezone": "UTC"
+}
