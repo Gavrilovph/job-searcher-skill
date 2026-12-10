@@ -36,7 +36,8 @@
         "started_at": { "type": ["string", "null"], "format": "date-time" },
         "finished_at": { "type": ["string", "null"], "format": "date-time" },
         "counts": { "type": ["object", "null"] },
-        "error": { "type": ["string", "null"] }
+        "error": { "type": ["string", "null"] },
+        "sources_applied_at": { "type": ["string", "null"], "format": "date-time", "description": "finish only: scan windows were already advanced by this run; a re-finish keeps them" }
       }
     }
   }
