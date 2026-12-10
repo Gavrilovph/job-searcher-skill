@@ -1,27 +1,181 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { filterFull } from '../scripts/filter.js';
+import { evaluate, MANDATORY_CRITERIA } from '../scripts/filter.js';
+import { normalizeProfile } from '../scripts/profile.js';
 import { FILTER_CASES } from './fixtures/filter-cases.js';
 import { TEST_PROFILE } from './fixtures/profile.js';
 
+const NOW = new Date('2026-12-10T12:00:00Z');
+const PROFILE = normalizeProfile(TEST_PROFILE).profile;
+
+const vacancy = (title, description, over = {}) => ({
+  schema_version: 1,
+  id: 'test_1', source_id: 'test', source_vacancy_id: '1', source_kind: 'platform',
+  title, description, company: null, location: null, countries: [],
+  work_format: 'unknown', salary: null,
+  published_at: '2026-12-08T10:00:00Z', discovered_at: NOW.toISOString(),
+  date_issues: [], availability: { closed_signal: false, page_status: 'unchecked' },
+  contacts: [], semantic_evidence: [], requirements: {},
+  ...over,
+});
+
+// Expectations changed by It-5 (P0-04). Each one is a deliberate fix, not a relaxation.
+const OVERRIDES = {
+  // «приветствуется» is an optional marker even inside a requirements list.
+  'T-12': { decision: 'pass', why: '"приветствуется" = optional, не жёсткий блок' },
+  // No headings, "будет плюсом, но не обязателен": optional by sentence markers (audit P0-04).
+  'T-25': { decision: 'pass', why: '"будет плюсом, но не обязателен" = optional' },
+  // Missing description: blockers cannot be checked, so the result is incomplete, not a pass.
+  'T-30': { decision: 'needs_review', why: 'описание отсутствует — проверка блокеров неполная' },
+  // Empty title: role cannot be confirmed — review instead of a silent pass/mismatch.
+  'T-31': { decision: 'needs_review', why: 'пустой заголовок — роль не подтверждена' },
+};
+
 for (const tc of FILTER_CASES) {
   test(`${tc.id} ${tc.scenario}`, () => {
-    const r = filterFull(tc.title, tc.desc, { employment: { id: 'full' }, ...tc.vac }, TEST_PROFILE);
-    assert.equal(r.pass, tc.expectedPass, tc.notes);
-    if (tc.reason) assert.ok((r.reason || '').startsWith(tc.reason), `reason "${r.reason}" !~ "${tc.reason}"`);
-    if (tc.extraCheck) assert.ok(tc.extraCheck(r), 'extra check');
+    const v = vacancy(tc.title, tc.desc, { requirements: { employment_type: tc.vac?.employment?.id ?? 'full' } });
+    const r = evaluate(v, PROFILE, NOW);
+    const o = OVERRIDES[tc.id];
+    if (o) return assert.equal(r.decision, o.decision, o.why);
+    if (tc.expectedPass) assert.notEqual(r.decision, 'block', `${tc.notes} :: ${r.blocked_reason}`);
+    else {
+      assert.equal(r.decision, 'block', tc.notes);
+      if (tc.reason) assert.ok((r.blocked_reason || '').startsWith(tc.reason), `reason "${r.blocked_reason}" !~ "${tc.reason}"`);
+    }
+    if (tc.extraCheck) assert.ok(tc.extraCheck({ ...r, checks: r.criteria.map(c => c.criterion) }), 'extra check');
   });
 }
 
-// Audit P0-04 regressions (synthetic profile from the audit).
-const AUDIT_PROFILE = { job_title: 'системный аналитик', user_blockers_tech: ['SAP'], geo_exclusions: ['RU-only', 'US'], work_format: 'remote', salary_floor: 300000, salary_currency: 'RUB' };
-
-test('R-F1 SAP only as "будет плюсом, не обязательно" is not a hard block', { todo: 'fixed in It-5' }, () => {
-  const r = filterFull('Системный аналитик', 'Знание SAP будет плюсом, не обязательно.', {}, AUDIT_PROFILE);
-  assert.equal(r.pass, true);
+test('every mandatory criterion is always present, in order', () => {
+  const r = evaluate(vacancy('Системный аналитик', 'Описание'), PROFILE, NOW);
+  assert.deepEqual(r.criteria.map(c => c.criterion), MANDATORY_CRITERIA);
 });
 
-test('R-F2 "не только в России, можно из Армении" is not RU-only', { todo: 'fixed in It-5' }, () => {
-  const r = filterFull('Системный аналитик', 'Работа не только в России, можно работать из Армении.', {}, AUDIT_PROFILE);
-  assert.notEqual(r.reason, 'RU-only');
+// ---------- audit P0-04 ----------
+
+const AUDIT = normalizeProfile({
+  job_title: 'системный аналитик', user_blockers_tech: ['SAP'], geo_exclusions: ['RU-only', 'US'],
+  work_format: 'remote', salary_floor: 300000, salary_currency: 'RUB', salary_period: 'month',
+}).profile;
+const crit = (r, name) => r.criteria.find(c => c.criterion === name);
+
+test('R-F1 SAP only as "будет плюсом, не обязательно" is not a hard block', () => {
+  const r = evaluate(vacancy('Системный аналитик', 'Знание SAP будет плюсом, не обязательно.', { work_format: 'remote' }), AUDIT, NOW);
+  assert.notEqual(r.decision, 'block');
+  assert.equal(crit(r, 'tech_blockers').result, 'pass');
+});
+
+test('R-F2 "не только в России, можно из Армении" is not RU-only', () => {
+  const r = evaluate(vacancy('Системный аналитик', 'Работа не только в России, можно работать из Армении.', { work_format: 'remote' }), AUDIT, NOW);
+  assert.notEqual(r.blocked_reason, 'RU-only');
+  assert.notEqual(crit(r, 'geo').result, 'block');
+});
+
+test('null description -> needs_review (incomplete), never pass', () => {
+  const r = evaluate(vacancy('Системный аналитик', null, { work_format: 'remote' }), AUDIT, NOW);
+  assert.equal(r.decision, 'needs_review');
+  assert.equal(crit(r, 'tech_blockers').complete, false);
+});
+
+test('"Office in USA" with work_format=office -> block (format and geo)', () => {
+  const r = evaluate(vacancy('Системный аналитик', 'Office in USA.', { work_format: 'office', location: 'New York, USA' }), AUDIT, NOW);
+  assert.equal(r.decision, 'block');
+  assert.equal(crit(r, 'work_format').result, 'block');
+  assert.equal(crit(r, 'geo').result, 'block');
+});
+
+test('"join us" does not trigger US geo exclusion', () => {
+  const r = evaluate(vacancy('Системный аналитик', 'Join us! Remote work.', { work_format: 'office', location: 'Berlin' }), AUDIT, NOW);
+  assert.notEqual(crit(r, 'geo').result, 'block');
+});
+
+const money = (min, max, period = 'month') => ({ min, max, currency: 'RUB', period, gross: null });
+
+test('salary 50 000 RUB/month vs floor 300 000 -> block salary-below-floor', () => {
+  const r = evaluate(vacancy('Системный аналитик', 'Описание.', { work_format: 'remote', salary: money(50000, 50000) }), AUDIT, NOW);
+  assert.equal(r.decision, 'block');
+  assert.equal(r.blocked_reason, 'salary-below-floor');
+});
+
+for (const [min, max, expected] of [[150000, 220000, 'block'], [200000, 350000, 'review'], [350000, 450000, 'pass']]) {
+  test(`salary ${min}-${max} vs floor 300 000 -> ${expected}`, () => {
+    const r = evaluate(vacancy('Системный аналитик', 'Описание.', { work_format: 'remote', salary: money(min, max) }), AUDIT, NOW);
+    assert.equal(crit(r, 'salary').result, expected);
+  });
+}
+
+for (const [show, expected] of [[true, 'pass'], [false, 'block'], [undefined, 'pass']]) {
+  test(`no salary with show_no_salary=${show} -> ${expected}`, () => {
+    const p = normalizeProfile(show === undefined ? AUDIT : { ...AUDIT, show_no_salary: show }).profile;
+    const r = evaluate(vacancy('Системный аналитик', 'Описание.', { work_format: 'remote' }), p, NOW);
+    assert.equal(crit(r, 'salary').result, expected);
+  });
+}
+
+test('USD salary without fx_rates -> review fx-rate-unavailable', () => {
+  const r = evaluate(vacancy('Системный аналитик', 'Описание.', { work_format: 'remote', salary: { min: 5000, max: 6000, currency: 'USD', period: 'month', gross: null } }), AUDIT, NOW);
+  assert.equal(crit(r, 'salary').result, 'review');
+  assert.equal(crit(r, 'salary').reason_code, 'fx-rate-unavailable');
+  assert.equal(r.decision, 'needs_review');
+});
+
+test('semantic evidence: verified "required" quote blocks', () => {
+  const desc = 'Требования:\nРабота с SAP S/4HANA каждый день.';
+  const r = evaluate(vacancy('Системный аналитик', desc, { work_format: 'remote', semantic_evidence: [{ criterion: 'tech_blocker', term: 'SAP', classification: 'required', quote: 'Работа с SAP S/4HANA каждый день', confidence: 'high' }] }), AUDIT, NOW);
+  assert.equal(r.blocked_reason, 'blocker-tech:SAP');
+});
+
+test('semantic evidence with a quote absent from text is not trusted -> review', () => {
+  const desc = 'Описание без упоминаний.';
+  const r = evaluate(vacancy('Системный аналитик', desc, { work_format: 'remote', semantic_evidence: [{ criterion: 'tech_blocker', term: 'SAP', classification: 'optional', quote: 'SAP будет плюсом', confidence: 'high' }] }), AUDIT, NOW);
+  assert.equal(crit(r, 'tech_blockers').result, 'review');
+});
+
+test('semantic evidence "optional" overrides a requirements-section position', () => {
+  const desc = 'Требования:\nSAP — используется соседней командой, вам не понадобится.';
+  const r = evaluate(vacancy('Системный аналитик', desc, { work_format: 'remote', semantic_evidence: [{ criterion: 'tech_blocker', term: 'SAP', classification: 'context', quote: 'SAP — используется соседней командой', confidence: 'high' }] }), AUDIT, NOW);
+  assert.equal(crit(r, 'tech_blockers').result, 'pass');
+});
+
+test('unstructured mention without markers -> review (ambiguous), not block', () => {
+  const r = evaluate(vacancy('Системный аналитик', 'Проект связан с SAP и интеграциями.', { work_format: 'remote' }), AUDIT, NOW);
+  assert.equal(crit(r, 'tech_blockers').result, 'review');
+});
+
+test('stale publication -> block freshness-stale', () => {
+  const r = evaluate(vacancy('Системный аналитик', 'Описание.', { work_format: 'remote', published_at: '2026-10-01T00:00:00Z' }), AUDIT, NOW);
+  assert.equal(r.blocked_reason, 'freshness-stale');
+});
+
+test('unknown publication date -> needs_review', () => {
+  const r = evaluate(vacancy('Системный аналитик', 'Описание.', { work_format: 'remote', published_at: null }), AUDIT, NOW);
+  assert.equal(r.decision, 'needs_review');
+});
+
+test('history: applied blocks, dismissed blocks, possible duplicate reviews', () => {
+  const base = vacancy('Системный аналитик', 'Описание.', { work_format: 'remote' });
+  assert.equal(evaluate({ ...base, user_state: 'applied' }, AUDIT, NOW).blocked_reason, 'already-applied');
+  assert.equal(evaluate({ ...base, user_state: 'dismissed' }, AUDIT, NOW).blocked_reason, 'dismissed-by-user');
+  assert.equal(crit(evaluate({ ...base, possible_duplicates: [{ opportunity_id: 'x' }] }, AUDIT, NOW), 'history').result, 'review');
+});
+
+test('geo inclusions: unknown eligibility -> review; known outside -> block', () => {
+  const p = normalizeProfile({ ...AUDIT, geo_inclusions: ['Armenia', 'Georgia'] }).profile;
+  const unk = evaluate(vacancy('Системный аналитик', 'Описание.', { work_format: 'remote' }), p, NOW);
+  assert.equal(crit(unk, 'geo').reason_code, 'eligible_countries_unknown');
+  const out = evaluate(vacancy('Системный аналитик', 'Описание.', { work_format: 'remote', countries: ['Germany'] }), p, NOW);
+  assert.equal(crit(out, 'geo').result, 'block');
+});
+
+test('english above profile -> review; work permit missing -> review', () => {
+  const p = normalizeProfile({ ...AUDIT, english_level: 'B1', work_permit_countries: ['AM'] }).profile;
+  const r = evaluate(vacancy('Системный аналитик', 'Fluent English required. You must be authorized to work in Germany.', { work_format: 'remote' }), p, NOW);
+  assert.equal(crit(r, 'english').result, 'review');
+  assert.equal(crit(r, 'work_permit').result, 'review');
+});
+
+test('employer exclusion matches across legal forms', () => {
+  const p = normalizeProfile({ ...AUDIT, employer_exclusions: ['Рога и Копыта'] }).profile;
+  const r = evaluate(vacancy('Системный аналитик', 'Описание.', { work_format: 'remote', company: 'ООО «Рога и Копыта»' }), p, NOW);
+  assert.equal(r.blocked_reason, 'employer-excluded:Рога и Копыта');
 });
