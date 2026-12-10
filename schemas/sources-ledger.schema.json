@@ -1,0 +1,37 @@
+{
+  "$id": "sources-ledger",
+  "description": "runs/<run_id>/sources_ledger.json, written by Agent 1 (search). One entry per source attempted or scheduled in this run.",
+  "type": "object",
+  "required": ["schema_version", "sources"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["source_id", "name", "status"],
+        "properties": {
+          "source_id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "minLength": 1 },
+          "url": { "type": ["string", "null"], "pattern": "^https://" },
+          "status": { "enum": ["checked", "partial", "unavailable", "unsupported", "not_checked", "not_scheduled"] },
+          "reason": { "type": ["string", "null"] },
+          "found": { "type": ["integer", "null"], "minimum": 0 },
+          "new_platform": { "type": "boolean" },
+          "added_to_profile": { "type": ["boolean", "null"] }
+        }
+      }
+    },
+    "manual_actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["text"],
+        "properties": {
+          "text": { "type": "string", "minLength": 1 },
+          "url": { "type": ["string", "null"], "pattern": "^https://" }
+        }
+      }
+    }
+  }
+}

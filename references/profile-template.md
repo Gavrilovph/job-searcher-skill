@@ -3,7 +3,9 @@
 Fields the skill reads from the user's personal profile. Working copy: `job-searcher-data/profile.md` in the workspace (see `SKILL.md`). Empty or missing fields mean «no filter».
 
 ```yaml
-language:                          # chosen in onboarding
+language:                          # chosen in onboarding; messages and reports (letters use the vacancy language)
+name:                              # shown in the report date line; never guessed
+timezone:                          # IANA, e.g. Asia/Yerevan; default UTC (config/defaults.json)
 security_checked: false
 
 ## Search profile
@@ -34,9 +36,12 @@ threads_overlap_days: 3
 user_blockers_tech: []             # block only if required / part of duties
 user_blockers_global: []           # block anywhere in the text
 role_exclusions: []                # block by title
+employer_exclusions: []            # block by company (legal forms ignored)
 show_no_salary: yes
 salary_floor:                      # the skill asks per run if empty
-salary_currency:
+salary_currency:                   # ISO code, e.g. RUB
+salary_period: month               # month / year
+salary_gross:                      # yes = floor is before tax, no = after; empty = not compared
 cover_letter_title_exclusions: []
 
 ## Resume
@@ -44,7 +49,9 @@ resume_url:                        # link; inserted into letter / message drafts
 resume_hash:
 
 ## Platforms and channels
-platforms: []                      # name, domains, login_confirmed: yes/no
+platforms: []                      # the user's selection (authoritative): name, domains, login_confirmed: yes/no
+platform_exclusions: []            # never searched or suggested
+hh_contact_email:                  # for the HH-User-Agent header (references/hh-api-setup.md)
 telegram_channels: []              # name, link, specialization, last relevant vacancy, checked on
 
 ## Run state

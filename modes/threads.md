@@ -17,7 +17,7 @@ Vacancies on Threads are mostly posts of aggregator accounts that repost vacanci
 ## Search window
 
 - **First run** (`threads_last_checked_date` empty): the last `threads_first_run_days` days.
-- **Next runs:** from `threads_last_checked_date` minus `threads_overlap_days` days to today. The overlap catches late-indexed posts and comments; posts already seen (by post id, kept in the run journal and the profile history) are skipped silently.
+- **Next runs:** from `threads_last_checked_date` minus `threads_overlap_days` days to today. The overlap catches late-indexed posts and comments. Posts from the overlap that were seen before are still written to `raw_vacancies.json`: the CLI recognises them by post id (`src:threads:<id>`), shows `seen` / `reviewed` ones with 👁 and blocks only `applied` / `dismissed` (`references/dedup.md`).
 - After the search write `threads_last_checked_date` (today) to the profile and the result to the run journal.
 
 ## Which criteria apply

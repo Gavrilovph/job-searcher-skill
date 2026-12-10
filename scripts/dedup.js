@@ -11,7 +11,14 @@ export const normCompany = s => normText(s).replace(LEGAL_RE, ' ').replace(/\s+/
 
 const TRACKING_PARAMS = /^(utm_.*|gclid|fbclid|yclid|msclkid|_openstat|mc_cid|mc_eid|ref|ref_src|referrer|from|hhtmfrom|hhtmfromlabel|trk|trackingid|refid|igshid|si|xtor)$/i;
 
-// Strips only known tracking parameters; keeps meaningful query, fragment and path case.
+// Display URL: same link without tracking parameters (scheme, host and path untouched).
+export function stripTracking(u) {
+  const p = new URL(u);
+  for (const k of [...p.searchParams.keys()]) if (TRACKING_PARAMS.test(k)) p.searchParams.delete(k);
+  return p.toString();
+}
+
+// Identity key: strips only known tracking parameters; keeps meaningful query, fragment and path case.
 export function normUrl(u) {
   if (!u) return '';
   try {

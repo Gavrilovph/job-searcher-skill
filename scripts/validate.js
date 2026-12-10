@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 
 // Minimal JSON Schema subset validator (no dependencies).
 // Supported keywords: type, enum, const, required, properties, additionalProperties (boolean),
-// items, minItems, minLength, minimum, maximum, pattern, format: date-time, $ref to #/$defs/*.
+// items, minItems, maxItems, minLength, minimum, maximum, pattern, format: date-time,
+// $ref to #/$defs/* or to another schema by name ("vacancy" -> schemas/vacancy.schema.json).
 
 const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
 
@@ -14,8 +15,8 @@ export function validate(schema, value, root = schema, path = '$') {
   const err = message => errors.push({ path, message });
 
   if (schema.$ref) {
-    const name = schema.$ref.replace('#/$defs/', '');
-    return validate(root.$defs[name], value, root, path);
+    if (!schema.$ref.startsWith('#/$defs/')) { const other = loadSchema(schema.$ref); return validate(other, value, other, path); }
+    return validate(root.$defs[schema.$ref.replace('#/$defs/', '')], value, root, path);
   }
   if (schema.type) {
     const types = [].concat(schema.type);
@@ -35,6 +36,7 @@ export function validate(schema, value, root = schema, path = '$') {
   }
   if (Array.isArray(value)) {
     if (schema.minItems !== undefined && value.length < schema.minItems) err(`fewer than ${schema.minItems} items`);
+    if (schema.maxItems !== undefined && value.length > schema.maxItems) err(`more than ${schema.maxItems} items`);
     if (schema.items) value.forEach((item, i) => errors.push(...validate(schema.items, item, root, `${path}[${i}]`)));
   }
   if (typeOf(value) === 'object') {

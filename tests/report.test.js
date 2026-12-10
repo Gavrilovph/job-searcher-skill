@@ -1,0 +1,144 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, cpSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { runPipeline, FILES } from '../scripts/pipeline.js';
+import { generateReport, buildReportModel, renderReport, checkReport, SECTIONS, labelOf, ReportError } from '../scripts/report.js';
+import { normalizeProfile } from '../scripts/profile.js';
+
+const FIXTURE = fileURLToPath(new URL('./fixtures/run/', import.meta.url));
+const NOW = new Date('2026-12-10T12:00:00Z');
+
+function evaluated() {
+  const dir = mkdtempSync(join(tmpdir(), 'jss-report-'));
+  cpSync(FIXTURE, dir, { recursive: true });
+  runPipeline('all', dir, { now: NOW });
+  const read = n => JSON.parse(readFileSync(join(dir, n), 'utf8'));
+  return {
+    dir,
+    inputs: { filtered: read(FILES.filtered), ledger: read(FILES.ledger), applyResults: read(FILES.applyResults), profile: normalizeProfile(read(FILES.profile)).profile, now: NOW },
+  };
+}
+
+test('locked 7 sections in order, Stage 1 sends = 0', () => {
+  const { markdown } = generateReport(evaluated().inputs);
+  assert.deepEqual([...markdown.matchAll(/^## (.+?)(?: \[\d+\])?$/gm)].map(m => m[1]), SECTIONS);
+  assert.match(markdown, /^## Авто-отклики \[0\]\nНет вакансий$/m);
+  assert.match(markdown, /^## TG-сообщения отправлены \[0\]\nНет вакансий$/m);
+  assert.match(markdown, /^0 авто-откликов, 0 TG-сообщений, 3 вакансии требуют ручного отклика$/m);
+});
+
+test('every opportunity is accounted for exactly once', () => {
+  const { stats } = generateReport(evaluated().inputs);
+  assert.equal(stats.manual + stats.new_platform_results + stats.blocked_shown + stats.blocked_hidden, 8);
+  assert.deepEqual(stats, { manual: 3, new_platform_results: 0, blocked_shown: 3, blocked_hidden: 2, sent: 0 });
+});
+
+test('manual rows: links without tracking, TG message link, review reason, draft marker', () => {
+  const { markdown } = generateReport(evaluated().inputs);
+  assert.match(markdown, /\[Системный аналитик\]\(https:\/\/hh\.ru\/vacancy\/1001\)/);
+  assert.doesNotMatch(markdown, /utm_source/);
+  assert.match(markdown, /https:\/\/t\.me\/fintech_hr\/42/);
+  assert.match(markdown, /⚠️ проверить: роль указана только в тексте/);
+  assert.match(markdown, /черновик письма готов/);
+});
+
+test('seen-before opportunity is shown with 👁, not hidden', () => {
+  const { inputs } = evaluated();
+  const r = inputs.filtered.results.find(x => x.opportunity_id === 'src:threads:C1abcXYZ');
+  r.seen_before = true;
+  const { markdown } = generateReport(inputs);
+  assert.match(markdown, /Product analyst.*👁 уже встречалась/);
+});
+
+test('hidden block reasons are counted, not listed', () => {
+  const { markdown } = generateReport(evaluated().inputs);
+  assert.match(markdown, /Не показаны: только РФ — 1, уже откликались — 1\./);
+  assert.doesNotMatch(markdown, /vacancy\/1004|vacancy\/1005/);
+});
+
+test('sources ledger and manual actions are rendered', () => {
+  const { markdown } = generateReport(evaluated().inputs);
+  assert.match(markdown, /- \[LinkedIn\]\(https:\/\/www\.linkedin\.com\/jobs\) — не проверен \(нет входа в Cursor browser\)/);
+  assert.match(markdown, /1\. \[Войти в LinkedIn во встроенном браузере Cursor\]/);
+  assert.match(markdown, /\| GeekJob \| \[https:\/\/geekjob\.ru\]\(https:\/\/geekjob\.ru\) \| 0 \| нет \|/);
+});
+
+test('vacancies from a new platform go to «Новые платформы — результаты поиска»', () => {
+  const { inputs } = evaluated();
+  inputs.ledger.sources.find(s => s.source_id === 'threads').new_platform = true;
+  const { markdown, stats } = generateReport(inputs);
+  assert.equal(stats.new_platform_results, 1);
+  const section = markdown.split('## Новые платформы — результаты поиска')[1].split('## ')[0];
+  assert.match(section, /Product analyst/);
+});
+
+test('handoff validation: apply_results claiming a send is rejected', () => {
+  const { inputs } = evaluated();
+  inputs.applyResults[0].cover_letter_sent = true;
+  assert.throws(() => generateReport(inputs), /apply-results/);
+});
+
+test('handoff validation: unknown opportunity in apply_results is rejected', () => {
+  const { inputs } = evaluated();
+  inputs.applyResults[0].opportunity_id = 'src:hh:9999';
+  assert.throws(() => generateReport(inputs), /unknown opportunity_id/);
+});
+
+test('handoff validation: filtered with a non-search_only policy is rejected', () => {
+  const { inputs } = evaluated();
+  inputs.filtered.policy.execution_mode = 'auto_apply';
+  assert.throws(() => generateReport(inputs), /filtered/);
+});
+
+test('handoff validation: evaluation without all criteria is rejected', () => {
+  const { inputs } = evaluated();
+  inputs.filtered.results[0].evaluation.criteria.pop();
+  assert.throws(() => generateReport(inputs), /criteria/);
+});
+
+test('self-check catches a tampered count and a missing section', () => {
+  const { inputs } = evaluated();
+  const m = buildReportModel(inputs);
+  const md = renderReport(m);
+  assert.deepEqual(checkReport(md, m), []);
+  assert.ok(checkReport(md.replace('## Требуют ручного отклика [3]', '## Требуют ручного отклика [5]'), m).some(p => p.includes('count mismatch')));
+  assert.ok(checkReport(md.replace(/## Что сделать вручную[\s\S]*?(?=## )/, ''), m).some(p => p.includes('sections order')));
+  assert.ok(checkReport(md.replace('## Авто-отклики [0]', '## Авто-отклики [1]'), m).some(p => p.includes('Stage 1')));
+});
+
+test('empty run: every section still present with «Нет вакансий» / «—»', () => {
+  const { inputs } = evaluated();
+  inputs.filtered = { ...inputs.filtered, results: [], summary: { total: 0, pass: 0, needs_review: 0, block: 0 } };
+  inputs.applyResults = [];
+  inputs.ledger = { schema_version: 1, sources: [] };
+  const { markdown } = generateReport(inputs);
+  assert.equal((markdown.match(/^Нет вакансий$/gm) || []).length, 5);
+  assert.match(markdown, /## Что сделать вручную\n—/);
+});
+
+test('CLI report command writes run_dir/report.md and --report copy', () => {
+  const { dir } = evaluated();
+  const out = join(dir, 'reports', '2026-12-10.md');
+  const res = runPipeline('report', dir, { now: NOW, reportPath: out });
+  assert.equal(res.report.path, out);
+  assert.equal(readFileSync(out, 'utf8'), readFileSync(join(dir, FILES.report), 'utf8'));
+});
+
+test('report step fails without sources_ledger.json', () => {
+  const { dir } = evaluated();
+  writeFileSync(join(dir, FILES.ledger), JSON.stringify({ schema_version: 1, sources: [{ source_id: 'hh', name: 'hh.ru', status: 'done' }] }));
+  assert.throws(() => runPipeline('report', dir, { now: NOW }), /sources-ledger/);
+});
+
+test('reason labels', () => {
+  assert.equal(labelOf('blocker-tech:SAP'), 'технология в требованиях: SAP');
+  assert.equal(labelOf('RU-only'), 'только РФ');
+  assert.equal(labelOf('some-new-code'), 'some-new-code');
+});
+
+test('ReportError lists problems', () => {
+  assert.match(new ReportError(['a', 'b']).message, /a; b/);
+});

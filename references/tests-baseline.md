@@ -1,4 +1,4 @@
-# Test baseline (v2.0)
+# Test baseline (v2.1)
 
 Generated from the actual output of `npm test` on 2026-12-10, Node v22.18.0. Regenerate this file whenever test counts change; never edit numbers by hand.
 
@@ -11,11 +11,12 @@ No dependencies, no network. Fixed clock in tests: `2026-12-10T12:00:00Z`.
 
 ## Result
 
-`npm test` → **160 tests, 160 pass, 0 fail, 0 todo, exit code 0.**
+`npm test` → **177 tests, 177 pass, 0 fail, 0 todo, exit code 0.**
 
 | Suite | Module | Tests | Pass |
 |---|---|---|---|
 | `tests/filter.test.js` | `scripts/filter.js` `evaluate()` | 76 | 76 |
+| `tests/report.test.js` | `scripts/report.js` + `templates/report.md` | 17 | 17 |
 | `tests/dedup.test.js` | `scripts/dedup.js` | 20 | 20 |
 | `tests/freshness.test.js` | `scripts/freshness.js` | 17 | 17 |
 | `tests/salary.test.js` | `scripts/salary.js` | 14 | 14 |
@@ -30,6 +31,7 @@ No dependencies, no network. Fixed clock in tests: `2026-12-10T12:00:00Z`.
 - **Legacy cases T-01…T-52** (`tests/fixtures/filter-cases.js`) run through `evaluate()`. Expected pass = decision ≠ block; expected fail = block with the legacy reason prefix.
 - **Dedup T-53…T-59, freshness T-60…T-67**, rewritten for the identity / age+availability contracts.
 - **Audit regressions** R-T1…R-T5 (freshness), R-D1…R-D6 (dedup), R-F1, R-F2 (filter) — all active.
+- **Report**: locked 7 sections, zero sends, every opportunity accounted once, links without tracking, TG message links, hidden-block counts, ledger + manual actions, new-platform routing, 👁 for seen, empty run, handoff validation (apply_results with a send, unknown id, wrong policy, missing criteria, bad ledger status), self-check on tampered output.
 - **Integration** (`tests/fixtures/run/`): HH, Telegram (repost, untitled post, link-less post), Threads, a pagination copy, a prompt-injection post. Checked: counters per stage, decision per opportunity, rejected records reported, policy `search_only` with no external actions, injection changes neither the profile, permissions nor the blocker decision, evidence validation, policy gate, CLI exit codes, determinism.
 
 ## Expectations changed on purpose
@@ -49,7 +51,7 @@ No dependencies, no network. Fixed clock in tests: `2026-12-10T12:00:00Z`.
 
 - Collection from live platforms (pagination, captchas, login states).
 - LLM extraction quality and `semantic_evidence` quotes on real pages.
-- Report generation (v2.1).
+- Link verification in the browser (done by the agent before the report).
 
 ## History
 
@@ -61,3 +63,4 @@ No dependencies, no network. Fixed clock in tests: `2026-12-10T12:00:00Z`.
 | v2.0 It-4 | identity dedup | 111 (109 pass, 2 todo) |
 | v2.0 It-5 | `evaluate()` + salary + profile | 151/151 |
 | v2.0 It-6 | + pipeline integration | 160/160 |
+| v2.1 | + report generator, handoff schemas | 177/177 |

@@ -28,14 +28,15 @@ Orchestrator (this file + SKILL.md universal rules)
     ├─► CLI — node scripts/pipeline.js evaluate <run_dir>
     │       Output → filtered_vacancies.json (decision per opportunity + summary)
     │
-    ├─► Agent 3 — APPLY       SKIPPED in Stage 1
-    │       Write apply_results.json with action: "deferred_stage2" / "manual_required"
-    │       for every filter_passed vacancy (no browser apply, no TG DM)
+    ├─► Agent 3 — DRAFTS      optional (references/cover-letter.md), nothing is sent
+    │       Output → apply_results.json (action: "manual_required", drafts only)
     │
-    └─► Agent 4 — REPORT      (modes/report.md)
-            Input  ← filtered_vacancies.json + apply_results.json
-            Output → job-searcher-data/reports/YYYY-MM-DD.md + run-journal.md
+    └─► CLI — node scripts/pipeline.js report <run_dir> --report=reports/YYYY-MM-DD.md
+            Input  ← filtered_vacancies.json + sources_ledger.json + apply_results.json
+            Output → job-searcher-data/reports/YYYY-MM-DD.md; Agent 4 updates run-journal.md
 ```
+
+**Terms (do not mix):** `execution_mode` — what the skill may do (`search_only` = «Stage 1»; Stage 2 is a separate future project); `schema_version` — version of a data contract (`schemas/*`, now 1); release version — `package.json` `version`; pipeline phase — collect → normalize → dedup → evidence → evaluate → drafts → report.
 
 **Every subagent prompt starts with the «Execution policy» and «Untrusted input» blocks of `SKILL.md`, copied verbatim.** Search agents get only the search fields of the profile (role, keywords, geo, platforms, channels, freshness), not the resume or history.
 
@@ -52,6 +53,7 @@ Run from the workspace root (the skill is installed as a symlink, so this is the
 ```
 node ~/.cursor/skills/job-searcher/scripts/pipeline.js all job-searcher-data/runs/<run_id> 
 node ~/.cursor/skills/job-searcher/scripts/pipeline.js normalize|dedup|evaluate job-searcher-data/runs/<run_id>
+node ~/.cursor/skills/job-searcher/scripts/pipeline.js report job-searcher-data/runs/<run_id> --report=job-searcher-data/reports/YYYY-MM-DD.md
 ```
 
 - Optional `--now=ISO` fixes the clock (tests, re-evaluation).
@@ -72,7 +74,12 @@ All files live in `runs/<run_id>/`. Schemas: `schemas/*.schema.json`.
 | `normalized_vacancies.json` | CLI `normalize` | `{vacancies[] (schemas/vacancy.schema.json), rejected[{index, error, raw}]}` |
 | `opportunities.json` | CLI `dedup` | `{stats, opportunities[]}` — see `references/dedup.md` |
 | `semantic_evidence.json` | Agent 2 (optional) | `{"<vacancy id>": [evidence]}`, evidence = `$defs.evidence` of the vacancy schema |
-| `filtered_vacancies.json` | CLI `evaluate` | `{policy, summary, results[{...opportunity, evaluation}]}` — see `references/filters.md` |
+| `filtered_vacancies.json` | CLI `evaluate` | `schemas/filtered.schema.json`: `{policy, summary, results[{...opportunity, evaluation}]}` — see `references/filters.md` |
+| `sources_ledger.json` | Agent 1 | `schemas/sources-ledger.schema.json`: per-source status + `manual_actions[]` |
+| `apply_results.json` | Agent 3 (optional) | `schemas/apply-results.schema.json`: drafts only, every send flag `false` |
+| `report.md` | CLI `report` | `templates/report.md` (locked), copied to `--report` path |
+
+Every CLI step validates its input against the schema before using it (handoff validation); a violation stops the step with exit 2.
 
 ### Agent 1 → `raw_vacancies.json` (one object per found record)
 
@@ -106,7 +113,7 @@ For opportunities where a blocker term is in an unclear position, Agent 2 may ad
 
 ### Stage 1 `apply_results[]`
 
-For each result with `evaluation.decision` = `pass` or `needs_review`:
+Optional. One entry per result with `evaluation.decision` = `pass` or `needs_review` that has a draft:
 
 ```json
 {
@@ -133,7 +140,7 @@ Blocked vacancies are not listed here (report «Заблокированы / Plu
 **R-3** Check `job-searcher-data/runs/<run_id>/`:
 - no `raw_vacancies.json` → start Agent 1
 - raw exists, no `filtered_vacancies.json` → run the CLI (`all`), optionally Agent 2 evidence + `evaluate`
-- filtered exists, no report → write Stage-1 apply_results if missing, then Agent 4
+- filtered exists, no report → optional drafts, then `pipeline.js report`
 - report exists → ask before re-running
 
 **R-4** Do not restart from scratch; do not ask unnecessary questions.
@@ -160,12 +167,11 @@ Load: `references/filters.md`. Read `opportunities.json`; for unclear blocker po
 **Step 2b — CLI evaluate**  
 `node …/scripts/pipeline.js evaluate <run_dir>`. Exit ≠ 0 → stop and report the stderr message.
 
-**Step 3 — Stage 1 apply stub**  
-Write `apply_results.json` marking eligible vacancies `manual_required`. Optionally draft cover letters with `references/cover-letter.md` (no send).
+**Step 3 — Agent 3 (Drafts, optional)**  
+Load: `references/cover-letter.md`. Write `apply_results.json` with drafts for chosen `pass` / `needs_review` opportunities (no send).
 
-**Step 4 — Agent 4 (Report)**  
-Load: `modes/report.md`.  
-Write `job-searcher-data/reports/YYYY-MM-DD.md` and update `job-searcher-data/run-journal.md` + profile `last_run_date`.
+**Step 4 — Report**  
+Load: `modes/report.md`. Verify links, re-run `pipeline.js all` if raw records changed, then `pipeline.js report <run_dir> --report=job-searcher-data/reports/YYYY-MM-DD.md`. Update `job-searcher-data/run-journal.md` + profile `last_run_date`.
 
 ---
 
@@ -174,8 +180,8 @@ Write `job-searcher-data/reports/YYYY-MM-DD.md` and update `job-searcher-data/ru
 - [ ] `profile.snapshot.json` written and accepted by the CLI (exit 0)
 - [ ] Agent 1 wrote `raw_vacancies.json` (may be `[]`)
 - [ ] CLI `normalize`, `dedup`, `evaluate` ran on the full raw list; summary JSON saved to the journal
-- [ ] Stage 1 apply stub wrote `apply_results.json` (no real sends)
-- [ ] Agent 4 wrote the markdown report with all required sections
+- [ ] `apply_results.json`, if written, holds drafts only (validated by the CLI)
+- [ ] `pipeline.js report` exited 0 (self-check passed)
 - [ ] Run journal updated
 - [ ] No silent source skips — failures logged with confirmed reasons
 

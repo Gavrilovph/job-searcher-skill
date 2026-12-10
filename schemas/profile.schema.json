@@ -6,6 +6,10 @@
   "properties": {
     "schema_version": { "const": 1 },
     "language": { "type": ["string", "null"] },
+    "name": { "type": ["string", "null"] },
+    "timezone": { "type": ["string", "null"] },
+    "platforms": { "type": "array", "items": { "type": ["string", "object"] } },
+    "platform_exclusions": { "type": "array", "items": { "type": "string" } },
     "job_title": { "type": ["string", "null"] },
     "keywords": { "type": "array", "items": { "type": "string" } },
     "role_aliases": { "type": "array", "items": { "type": "string" } },

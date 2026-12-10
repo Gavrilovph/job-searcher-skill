@@ -20,7 +20,7 @@ Please reply / Напишите:
 English / Русский / Español / Deutsch / Français / 中文 / Other — specify
 ```
 
-Save the chosen language as `language: [value]` in the profile. **Use this language for ALL subsequent messages, onboarding questions, reports, and cover letters — without exception.**
+Save the chosen language as `language: [value]` in the profile. **Use this language for ALL subsequent messages, onboarding questions and reports — without exception.** Cover letter drafts are written in the language of the vacancy (`references/cover-letter.md`), independently of this setting.
 
 ### Step 0b: Security self-audit
 
