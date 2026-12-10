@@ -33,6 +33,8 @@ test('seniority is taken from the listing snippet grade token', () => {
   assert.equal(v({ description_snippet: 'зп не указана; middle+; удалённо' }).requirements.seniority, 'mid');
   assert.equal(v({ description_snippet: 'Senior engineers mentor the team' }).requirements.seniority, null);
   assert.equal(v({ seniority: 'lead', description_snippet: 'зп не указана; senior' }).requirements.seniority, 'lead');
+  assert.equal(v({ description_snippet: 'Ц | ЦУП | LEAD | Vue.js Frontend Developer | Москва, RU | Vue.js | 3d' }).requirements.seniority, 'lead');
+  assert.equal(v({ description_snippet: 'ФС | Финтех структура | SENIOR | Frontend Developer | Москва, RU | HTML | 1d' }).requirements.seniority, 'senior');
 });
 
 test('record without identity is rejected, not dropped silently', () => {
