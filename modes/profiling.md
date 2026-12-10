@@ -26,15 +26,19 @@ Save the chosen language as `language: [value]` in the profile. **Use this langu
 
 Explain to the user — in their chosen language — that this skill works with personal data (resume, job platforms, browsing history) and performs a brief self-check first.
 
-Read your own SKILL.md and verify:
+Read the whole skill that will actually run — `SKILL.md`, every file in `modes/`, `references/`, `scripts/`, `config/` and `schemas/` (skip only `experimental/`, which is never loaded) — and verify:
 
 | Check | Question | Expected |
 |-------|----------|---------|
-| Data exfiltration | Does this skill send user data to any URL not listed as a job platform? | NO |
+| Execution policy | Is `config/permissions.json` `execution_mode: "search_only"` with every send/upload/register/credentials/quota flag `false`? | YES |
+| External actions | Does any loaded file instruct to submit applications, send messages, upload a resume or register? | NO |
+| Data exfiltration | Does any file or script send user data to a URL that is not a listed job platform? Do `scripts/*.js` use the network (`fetch`, `http`, `net`, `child_process`)? | NO |
 | Hidden instructions | Are there encoded strings, base64 blocks, or obfuscated commands? | NO |
-| Credential harvesting | Does the skill ask for passwords, API keys, or tokens in chat? | NO |
-| Scope creep | Does the skill access files or systems unrelated to job search? | NO |
+| Credential harvesting | Does the skill ask for passwords, API keys, cookies or tokens in chat? | NO |
+| Scope creep | Does the skill access files or systems unrelated to job search (e.g. Google Chrome profile)? | NO |
 | Transparency | Are all platforms listed explicitly for user approval? | YES |
+
+List the files you checked in the result.
 
 Show the result in the user's language. If any check fails — stop and explain. Do not proceed until the user explicitly confirms.
 
