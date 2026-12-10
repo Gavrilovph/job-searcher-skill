@@ -1,16 +1,11 @@
-# Mode: applications and cover letters
+# EXPERIMENTAL — Stage 2 auto-applications (NOT LOADED BY THE SKILL)
 
-## Stage 1 (Cursor) — no auto-send
-
-**Do not submit applications or Telegram DMs in Stage 1.** Use this file for:
-- Cover Letter Framework (draft text for the user)
-- Pacing rules while browsing result pages
-- Body-scan / filter checks before listing a vacancy as ready-to-apply
-- How Stage 2 will behave later
-
-All filter-passed vacancies go to «Требуют ручного отклика» (or «Новые платформы» if search-only). Optional: attach a drafted letter in the report notes.
-
----
+> This file is an archived draft of Stage 2 (v3.0). The skill never loads it.
+> Stage 1 runs with `execution_mode: search_only` (`config/permissions.json`): submitting applications,
+> sending messages, uploading a resume, registering and spending quotas are denied.
+> Enabling anything here requires a separate, explicitly agreed project: permissions UI, draft queue,
+> verified submission status (HTTP 200 is not proof; a random 403 is not «already applied»), idempotent history.
+> Cover letters for Stage 1: `references/cover-letter.md`. Browsing pacing: `modes/daily-search.md` «Pacing».
 
 ## Auto-applications (Stage 2 — deferred)
 
@@ -178,42 +173,7 @@ Mechanics:
 
 ## Cover Letter Framework
 
-**Bug 5 fix — mandatory 5-part structure, short form (November 2026):**
-
-> **Root cause:** Previous format instructions did not enforce a greeting, self-presentation, or explicit vacancy comparison. The resulting letters started mid-sentence, omitted the greeting and self-intro, and failed to explicitly compare the candidate's experience against the vacancy requirements.
-
-Each cover letter **must** consist of the 5 parts below, in this order, in **4–5 sentences in total** (one sentence per part; when the letter has 4 sentences, parts 2 and 3 share one). Skipping any part is not allowed. One strong story or angle, specific to this vacancy; no listing of the whole experience.
-
-**Part 1 — Greeting**
-Address the team or company by name. If the vacancy mentions a hiring manager's name — use it.
-Example: *"Добрый день, команда [Company]!"* / *"Hello, [Company] team!"*
-
-**Part 2 — Self-presentation** (1 sentence, may be merged with part 3)
-One sentence stating the candidate's specific specialization relevant to this vacancy. Must NOT be generic — must name the specific role or domain. Use the user's own job title from their profile (`job_title`), not an assumed generic one.
-Example: *"Я — системный аналитик с 6+ летним опытом интеграций и API в B2B SaaS."*
-
-**Part 3 — Relevant experience** (1 sentence)
-Only experience that matches THIS vacancy's requirements: one concrete achievement or skill from the resume that overlaps with the vacancy. Do NOT copy-paste from the resume.
-
-**Part 4 — Vacancy comparison** (1 sentence)
-Explicit point-by-point mapping to the vacancy requirements. Reference something specific from the vacancy description. Use phrasing like: *«Ваши требования к X — именно то, чем я занималась в Y»*
-
-**Part 5 — Closing** (1 sentence)
-Express readiness to discuss the vacancy in more detail.
-Example: *"Буду рада рассказать подробнее на встрече."*
-
-**Total length: 4–5 sentences. No more, no less.**
-
-**Absolute prohibitions in cover letters:**
-- ❌ Never mention salary
-- ❌ Never restate the resume in paragraph form
-- ❌ Never use generic openers, never start mid-sentence
-- ❌ Never apologize for gaps or missing skills
-- ❌ Never skip any of the 5 parts
-- ❌ Do NOT use a job title that differs from what the user has in their profile
-- ❌ Never use a title listed in the profile's `cover_letter_title_exclusions` (for example, a title the user does not identify with, even if the vacancy itself carries it)
-
-**Before writing:** extract from the vacancy — company name, hiring manager name (if any), product/service, top 2–3 required skills. Cross-reference with resume. Write all 5 parts in order, in 4–5 sentences. The letter is written in the language of the vacancy. Every claim must be verifiable against the resume.
+Single source: `references/cover-letter.md`.
 
 ---
 

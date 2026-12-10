@@ -1,9 +1,11 @@
 # Profile template (neutral — no personal values)
 
-Fields the skill reads from the user's personal profile. Working copy: `job-searcher-data/profile.md` in the workspace (see `SKILL.md`). Empty or missing fields mean «no filter».
+Fields the skill reads from the user's personal profile. Working copy: `job-searcher-data/profile.md` in the workspace (see `SKILL.md`). Empty or missing fields mean «no filter». Each run the orchestrator converts it into `runs/<run_id>/profile.snapshot.json` with `schema_version: 1` (contract: `schemas/profile.schema.json`); the CLI reads only the snapshot. Scan state per source is not kept here — it lives in `job-searcher-data/sources.json` (written by `pipeline.js finish`).
 
 ```yaml
-language:                          # chosen in onboarding
+language:                          # chosen in onboarding; messages and reports (letters use the vacancy language)
+name:                              # shown in the report date line; never guessed
+timezone:                          # IANA, e.g. Asia/Yerevan; default UTC (config/defaults.json)
 security_checked: false
 
 ## Search profile
@@ -16,18 +18,17 @@ work_format:                       # remote / office / hybrid
 experience_years:
 experience_level:                  # junior / mid / senior / lead
 english_level:                     # A1–C2
+vacancy_languages: []              # ISO 639-1 languages the user can apply in, e.g. [ru, en]; others are blocked
 work_permit_countries: []
 
 ## Freshness and cadence
 max_vacancy_age_days: 30           # platforms
 telegram_vacancy_max_age_days: 30
-max_applications_per_source_per_run:          # optional cap of applications sent per source per run (e.g. 30); empty = no cap
 discovery_interval_days: 7         # full search for new channels/platforms
 
 ## Threads (modes/threads.md)
 threads_queries: []                # search phrasings built from job_title / keywords
 threads_accounts: []               # aggregator / recruiter accounts read in full each run
-threads_last_checked_date:         # empty = never searched
 threads_first_run_days: 30
 threads_overlap_days: 3
 
@@ -35,17 +36,28 @@ threads_overlap_days: 3
 user_blockers_tech: []             # block only if required / part of duties
 user_blockers_global: []           # block anywhere in the text
 role_exclusions: []                # block by title
+employer_exclusions: []            # block by company (legal forms ignored)
 show_no_salary: yes
 salary_floor:                      # the skill asks per run if empty
-salary_currency:
+salary_currency:                   # ISO code, e.g. RUB
+salary_period: month               # month / year
+salary_gross:                      # yes = floor is before tax, no = after; empty = not compared
+fx_rates:                          # optional, entered/confirmed by the user: {date, source, base: RUB, rates: {USD: 90.5}}; without it other currencies go to review
 cover_letter_title_exclusions: []
 
+## Ranking (references/filters.md «Ranking»)
+skills: []                         # skills the user confirmed (not guessed from the resume)
+rank_weights:                      # optional {role, mandatory_skills, experience, geo_format, salary, desirable_skills}; default 25/30/15/15/10/5
+rank_min_completeness:             # optional, default 0.6
+
 ## Resume
-resume_url:                        # link; sent to HR contacts in messages
+resume_url:                        # link; inserted into letter / message drafts (never sent by the skill)
 resume_hash:
 
 ## Platforms and channels
-platforms: []                      # name, domains, login_confirmed: yes/no
+platforms: []                      # the user's selection (authoritative): name, domains, login_confirmed: yes/no
+platform_exclusions: []            # never searched or suggested
+hh_contact_email:                  # for the HH-User-Agent header (references/hh-api-setup.md)
 telegram_channels: []              # name, link, specialization, last relevant vacancy, checked on
 
 ## Run state

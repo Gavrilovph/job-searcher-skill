@@ -1,0 +1,11 @@
+[
+  {
+    "opportunity_id": "src:hh:1001",
+    "action": "manual_required",
+    "cover_letter_sent": false,
+    "tg_hr_message_sent": false,
+    "applied_at": null,
+    "cover_letter_draft": "Здравствуйте! ...",
+    "notes": "Stage 1: drafts only"
+  }
+]

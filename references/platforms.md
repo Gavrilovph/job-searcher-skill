@@ -1,6 +1,8 @@
 # Platform reference
 
-Catalogue of job platforms by profession and geography, with per-platform search specifics. Used by `modes/profiling.md` (building the user's platform list) and `modes/daily-search.md` (searching them). All platforms here are *candidates*: which ones are used is decided by the user's profile. A platform is searched with auto-apply only if the profile marks a confirmed login for it.
+Catalogue of job platforms by profession and geography, with per-platform search specifics. Used by `modes/profiling.md` (building the user's platform list) and `modes/daily-search.md` (searching them). All platforms here are *candidates*: which ones are used is decided by the user's profile. A confirmed login only extends what can be searched; it never enables sending (see «Execution policy» in `SKILL.md`).
+
+**Capability registry:** `config/platforms.json` (`schemas/platforms.schema.json`) — per platform `source_id`, domains, public search, login, access (API / browser / webfetch), pagination, date sort, dates on the list, rate limits, `last_verified`. `null` means «not verified»: no early pagination cut-off without a proven `date_sort`. Update an entry only after checking the live site or official docs, and set `last_verified` then. Being in the registry never means approved for data transfer or responses.
 
 ## Known platforms
 

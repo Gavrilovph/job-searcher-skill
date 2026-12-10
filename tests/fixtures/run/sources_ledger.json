@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "sources": [
+    { "source_id": "threads", "name": "Threads", "url": "https://www.threads.com", "status": "checked", "found": 1 },
+    { "source_id": "hh", "name": "hh.ru", "url": "https://hh.ru", "status": "checked", "found": 6 },
+    { "source_id": "telegram", "name": "Telegram (2 канала)", "url": "https://t.me/s/analyst_jobs", "status": "partial", "reason": "канал fintech_hr: прочитаны 20 последних постов", "found": 4 },
+    { "source_id": "linkedin", "name": "LinkedIn", "url": "https://www.linkedin.com/jobs", "status": "not_checked", "reason": "нет входа в Cursor browser", "found": null },
+    { "source_id": "geekjob", "name": "GeekJob", "url": "https://geekjob.ru", "status": "checked", "found": 0, "new_platform": true, "added_to_profile": false }
+  ],
+  "manual_actions": [
+    { "text": "Войти в LinkedIn во встроенном браузере Cursor", "url": "https://www.linkedin.com/login" }
+  ]
+}

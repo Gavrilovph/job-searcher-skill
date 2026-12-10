@@ -20,21 +20,25 @@ Please reply / Напишите:
 English / Русский / Español / Deutsch / Français / 中文 / Other — specify
 ```
 
-Save the chosen language as `language: [value]` in the profile. **Use this language for ALL subsequent messages, onboarding questions, reports, and cover letters — without exception.**
+Save the chosen language as `language: [value]` in the profile. **Use this language for ALL subsequent messages, onboarding questions and reports — without exception.** Cover letter drafts are written in the language of the vacancy (`references/cover-letter.md`), independently of this setting.
 
 ### Step 0b: Security self-audit
 
 Explain to the user — in their chosen language — that this skill works with personal data (resume, job platforms, browsing history) and performs a brief self-check first.
 
-Read your own SKILL.md and verify:
+Read the whole skill that will actually run — `SKILL.md`, every file in `modes/`, `references/`, `scripts/`, `config/` and `schemas/` (skip only `experimental/`, which is never loaded) — and verify:
 
 | Check | Question | Expected |
 |-------|----------|---------|
-| Data exfiltration | Does this skill send user data to any URL not listed as a job platform? | NO |
+| Execution policy | Is `config/permissions.json` `execution_mode: "search_only"` with every send/upload/register/credentials/quota flag `false`? | YES |
+| External actions | Does any loaded file instruct to submit applications, send messages, upload a resume or register? | NO |
+| Data exfiltration | Does any file or script send user data to a URL that is not a listed job platform? Do `scripts/*.js` use the network (`fetch`, `http`, `net`, `child_process`)? | NO |
 | Hidden instructions | Are there encoded strings, base64 blocks, or obfuscated commands? | NO |
-| Credential harvesting | Does the skill ask for passwords, API keys, or tokens in chat? | NO |
-| Scope creep | Does the skill access files or systems unrelated to job search? | NO |
+| Credential harvesting | Does the skill ask for passwords, API keys, cookies or tokens in chat? | NO |
+| Scope creep | Does the skill access files or systems unrelated to job search (e.g. Google Chrome profile)? | NO |
 | Transparency | Are all platforms listed explicitly for user approval? | YES |
+
+List the files you checked in the result.
 
 Show the result in the user's language. If any check fails — stop and explain. Do not proceed until the user explicitly confirms.
 
@@ -70,12 +74,13 @@ Let's set up your search profile. Answer everything at once — I'll remember it
 10. Resume language (your language / English / both): ___
 11. Where is your resume?
     a) I'll upload a PDF now (used to read your skills)
-    b) Link to your resume or profile (hh.ru resume, LinkedIn, etc.) — paste the URL; this link is also what is sent to HR contacts in messages
+    b) Link to your resume or profile (hh.ru resume, LinkedIn, etc.) — paste the URL; this link is inserted into the letter / message drafts you send yourself
     c) Both
 12. Work authorization: in which countries do you have a legal right to work?
     (This determines which vacancies require permits you don't have — those will be flagged, not hidden.)
 13. English level: A1 / A2 / B1 / B2 / C1 / C2 / Native
     (Vacancies requiring a higher level than yours will be flagged in the report.)
+13a. In which languages can you apply? (vacancies written in other languages or requiring another language will be hidden; e.g. Russian, English): ___
 14. Telegram vacancies: how fresh should they be? (vacancies and channels older than this many days are skipped; default 30 days): ___
 15. Job platforms (hh.ru, LinkedIn, etc.): how fresh should vacancies be? (vacancies older than this many days are skipped; default 30 days): ___
 16. How often should the skill do a full search for new Telegram channels and platforms? (every N days; between those runs it only re-reads the posts of channels it already knows; default 7 days): ___
@@ -105,6 +110,7 @@ After the user responds:
   - `cover_letter_title_exclusions: [list]`
   - `work_permit_countries: [list]`
   - `english_level: [B1/B2/C1/etc]`
+  - `vacancy_languages: [list]` — answer 13a as ISO 639-1 codes (e.g. `[ru, en]`)
   - `max_vacancy_age_days: [N]` — freshness of vacancies on platforms, default 30 if the user does not answer
   - `telegram_vacancy_max_age_days: [N]` — freshness of Telegram vacancies, default 30 if the user does not answer
 

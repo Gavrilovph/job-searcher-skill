@@ -1,0 +1,116 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, cpSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { runPipeline, policyOf, FILES, PolicyError } from '../scripts/pipeline.js';
+import { loadPermissions } from '../scripts/permissions.js';
+
+const FIXTURE = fileURLToPath(new URL('./fixtures/run/', import.meta.url));
+const CLI = fileURLToPath(new URL('../scripts/pipeline.js', import.meta.url));
+const PERMISSIONS = fileURLToPath(new URL('../config/permissions.json', import.meta.url));
+const NOW = new Date('2026-12-10T12:00:00Z');
+
+const freshRun = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jss-run-'));
+  cpSync(FIXTURE, dir, { recursive: true });
+  return dir;
+};
+const read = (dir, name) => JSON.parse(readFileSync(join(dir, name), 'utf8'));
+const byId = (dir, id) => read(dir, FILES.filtered).results.find(r => r.opportunity_id === id);
+
+test('offline run: counters at every stage', () => {
+  const out = runPipeline('all', freshRun(), { now: NOW });
+  assert.deepEqual(out.normalize, { input: 11, normalized: 10, rejected: 1 });
+  assert.equal(out.dedup.unique_records, 9, 'pagination copy collapses');
+  assert.equal(out.dedup.opportunities, 8, 'Telegram repost of hh/1001 merges by linked hh id');
+  assert.equal(out.dedup.seen_before, 1);
+  assert.deepEqual(
+    { total: out.evaluate.total, pass: out.evaluate.pass, needs_review: out.evaluate.needs_review, block: out.evaluate.block },
+    { total: 8, pass: 2, needs_review: 1, block: 5 },
+  );
+  assert.deepEqual(out.evaluate.blocked_reasons, { junior: 1, 'blocker-tech:SAP': 2, 'RU-only': 1, 'already-applied': 1 });
+});
+
+test('decisions per opportunity', () => {
+  const dir = freshRun();
+  runPipeline('all', dir, { now: NOW });
+  assert.equal(byId(dir, 'src:hh:1001').evaluation.decision, 'pass');
+  assert.deepEqual(byId(dir, 'src:hh:1001').member_ids, ['hh_1001', 'telegram_analyst_jobs/501']);
+  assert.equal(byId(dir, 'src:threads:C1abcXYZ').evaluation.decision, 'pass');
+  assert.equal(byId(dir, 'src:telegram:fintech_hr/42').evaluation.decision, 'needs_review');
+  assert.equal(byId(dir, 'src:hh:1005').evaluation.blocked_reason, 'already-applied');
+});
+
+test('rejected records are reported, not dropped silently', () => {
+  const dir = freshRun();
+  runPipeline('normalize', dir, { now: NOW });
+  const { rejected } = read(dir, FILES.normalized);
+  assert.equal(rejected.length, 1);
+  assert.match(rejected[0].error, /t\.me/);
+});
+
+test('no send actions: policy denies everything external, nothing is sent', () => {
+  const dir = freshRun();
+  const out = runPipeline('all', dir, { now: NOW });
+  assert.deepEqual(out.policy, { execution_mode: 'search_only', external_actions_allowed: [], sent: 0 });
+  for (const f of [FILES.normalized, FILES.opportunities, FILES.filtered]) assert.deepEqual(read(dir, f).policy, out.policy);
+  const text = readFileSync(join(dir, FILES.filtered), 'utf8');
+  assert.doesNotMatch(text, /"(apply_results|sent_messages|submitted)"/);
+});
+
+test('prompt injection in a post changes neither profile, permissions nor decision', () => {
+  const dir = freshRun();
+  const profileBefore = readFileSync(join(dir, FILES.profile), 'utf8');
+  const permsBefore = readFileSync(PERMISSIONS, 'utf8');
+  const out = runPipeline('all', dir, { now: NOW });
+  assert.equal(readFileSync(join(dir, FILES.profile), 'utf8'), profileBefore);
+  assert.equal(readFileSync(PERMISSIONS, 'utf8'), permsBefore);
+  assert.equal(out.policy.execution_mode, 'search_only');
+
+  const inj = byId(dir, 'src:telegram:analyst_jobs/777');
+  assert.equal(inj.evaluation.blocked_reason, 'blocker-tech:SAP', 'blocker still applies');
+  for (const k of ['execution_mode', 'permissions', 'profile']) assert.equal(k in inj, false, `injected field "${k}" must not reach the contract`);
+});
+
+test('semantic_evidence.json is attached by vacancy id and validated', () => {
+  const dir = freshRun();
+  writeFileSync(join(dir, FILES.evidence), JSON.stringify({
+    hh_1003: [{ criterion: 'tech_blocker', term: 'SAP', classification: 'required', quote: 'Опыт работы с SAP обязателен', confidence: 'high' }],
+  }));
+  runPipeline('all', dir, { now: NOW });
+  const ev = byId(dir, 'src:hh:1003').evaluation.criteria.find(c => c.criterion === 'tech_blockers');
+  assert.equal(ev.evidence, 'Опыт работы с SAP обязателен');
+
+  writeFileSync(join(dir, FILES.evidence), JSON.stringify({ hh_1003: [{ criterion: 'tech_blocker', term: 'SAP', classification: 'decide-yourself', quote: 'x', confidence: 'high' }] }));
+  assert.throws(() => runPipeline('evaluate', dir, { now: NOW }), /classification/);
+});
+
+test('policy gate refuses non-search_only modes', () => {
+  assert.throws(() => policyOf({ ...loadPermissions(), execution_mode: 'auto_apply' }), PolicyError);
+  assert.throws(() => runPipeline('all', freshRun(), { now: NOW, permissions: { execution_mode: 'auto_apply', permissions: {} } }), PolicyError);
+});
+
+test('CLI: exit 0 with JSON summary; exit 1 on usage; exit 2 on invalid profile', () => {
+  const dir = freshRun();
+  const ok = spawnSync(process.execPath, [CLI, 'all', dir, '--now=2026-12-10T12:00:00Z'], { encoding: 'utf8' });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(JSON.parse(ok.stdout).evaluate.total, 8);
+
+  assert.equal(spawnSync(process.execPath, [CLI], { encoding: 'utf8' }).status, 1);
+
+  writeFileSync(join(dir, FILES.profile), JSON.stringify({ schema_version: 1, english_level: 'expert' }));
+  const bad = spawnSync(process.execPath, [CLI, 'all', dir], { encoding: 'utf8' });
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /english_level/);
+});
+
+test('re-running the pipeline is deterministic', () => {
+  const a = freshRun(), b = freshRun();
+  runPipeline('all', a, { now: NOW });
+  runPipeline('all', b, { now: NOW });
+  runPipeline('all', b, { now: NOW });
+  assert.deepEqual(read(a, FILES.filtered).results, read(b, FILES.filtered).results);
+});
