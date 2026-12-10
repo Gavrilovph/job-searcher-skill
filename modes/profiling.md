@@ -70,7 +70,7 @@ Let's set up your search profile. Answer everything at once — I'll remember it
 10. Resume language (your language / English / both): ___
 11. Where is your resume?
     a) I'll upload a PDF now (used to read your skills)
-    b) Link to your resume or profile (hh.ru resume, LinkedIn, etc.) — paste the URL; this link is also what is sent to HR contacts in messages
+    b) Link to your resume or profile (hh.ru resume, LinkedIn, etc.) — paste the URL; this link is inserted into the letter / message drafts you send yourself
     c) Both
 12. Work authorization: in which countries do you have a legal right to work?
     (This determines which vacancies require permits you don't have — those will be flagged, not hidden.)

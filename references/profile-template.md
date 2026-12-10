@@ -21,7 +21,6 @@ work_permit_countries: []
 ## Freshness and cadence
 max_vacancy_age_days: 30           # platforms
 telegram_vacancy_max_age_days: 30
-max_applications_per_source_per_run:          # optional cap of applications sent per source per run (e.g. 30); empty = no cap
 discovery_interval_days: 7         # full search for new channels/platforms
 
 ## Threads (modes/threads.md)
@@ -41,7 +40,7 @@ salary_currency:
 cover_letter_title_exclusions: []
 
 ## Resume
-resume_url:                        # link; sent to HR contacts in messages
+resume_url:                        # link; inserted into letter / message drafts (never sent by the skill)
 resume_hash:
 
 ## Platforms and channels

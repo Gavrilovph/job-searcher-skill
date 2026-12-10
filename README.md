@@ -15,7 +15,7 @@
 ## Что не входит
 
 - Creative / опен-коллы / резиденции
-- Авто-отклики и DM HR в Telegram (Stage 2)
+- Авто-отклики и DM HR в Telegram — скилл работает только на чтение (`config/permissions.json`); архив черновиков Stage 2 в `experimental/stage-2/` не загружается
 
 ## Установка
 

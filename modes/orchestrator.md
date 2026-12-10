@@ -32,6 +32,8 @@ Orchestrator (this file + SKILL.md universal rules)
             Output → job-searcher-data/reports/YYYY-MM-DD.md + run-journal.md
 ```
 
+**Every subagent prompt starts with the «Execution policy» and «Untrusted input» blocks of `SKILL.md`, copied verbatim.** Search agents get only the search fields of the profile (role, keywords, geo, platforms, channels, freshness), not the resume or history.
+
 Prefer Cursor `Task` subagents for Agents 1, 2, 4. Pass data via files under `job-searcher-data/runs/YYYY-MM-DD/`, not only in-chat variables. If subagents are unavailable, run phases sequentially in one session but still write the JSON handoffs and load only the needed mode file(s) per phase.
 
 ---
@@ -118,7 +120,7 @@ Load: `references/filters.md`, `dedup.md`, `freshness.md`.
 Dedup → freshness → `filterFull()`. Write `filtered_vacancies.json`.
 
 **Step 3 — Stage 1 apply stub**  
-Do not load full apply automation. Write `apply_results.json` marking eligible vacancies `manual_required`. Optionally draft cover letters using the framework in `modes/apply.md` «Cover Letter Framework» only (no send).
+Write `apply_results.json` marking eligible vacancies `manual_required`. Optionally draft cover letters with `references/cover-letter.md` (no send).
 
 **Step 4 — Agent 4 (Report)**  
 Load: `modes/report.md`.  
