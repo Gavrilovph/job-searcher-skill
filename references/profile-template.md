@@ -18,6 +18,7 @@ work_format:                       # remote / office / hybrid
 experience_years:
 experience_level:                  # junior / mid / senior / lead
 english_level:                     # A1–C2
+vacancy_languages: []              # ISO 639-1 languages the user can apply in, e.g. [ru, en]; others are blocked
 work_permit_countries: []
 
 ## Freshness and cadence

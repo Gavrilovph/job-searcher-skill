@@ -32,6 +32,7 @@ export function normalizeProfile(input) {
   if (typeof p.work_format === 'string') p.work_format = asList(p.work_format.toLowerCase().replace(/\s*\/\s*/g, ','));
   for (const f of ['show_no_salary', 'salary_gross']) if (p[f] != null) p[f] = asBool(p[f]);
   if (typeof p.salary_currency === 'string') p.salary_currency = p.salary_currency.trim().toUpperCase().replace(/^RUR$/, 'RUB');
+  if (p.vacancy_languages != null) p.vacancy_languages = uniq(asList(p.vacancy_languages).map(l => l.toLowerCase()));
   if (typeof p.english_level === 'string' && /^native$/i.test(p.english_level)) p.english_level = 'native';
   else if (typeof p.english_level === 'string') p.english_level = p.english_level.trim().toUpperCase();
 

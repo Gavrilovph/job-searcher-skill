@@ -34,6 +34,7 @@ const LABELS = {
   'date-invalid': 'дата некорректна', 'publication-date-unknown': 'дата публикации неизвестна', 'page-unavailable': 'страница недоступна',
   'possible-duplicate': 'возможный дубль', 'work-permit-required': 'нужно разрешение на работу',
   'english-above-profile': 'нужен английский', 'experience-above-profile': 'требуемый опыт выше',
+  'vacancy-language': 'язык вакансии', 'language-required': 'требуется язык',
 };
 export const labelOf = code => {
   const i = code.indexOf(':');

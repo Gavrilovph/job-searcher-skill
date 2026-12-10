@@ -20,6 +20,7 @@
     "experience_years": { "type": ["number", "null"], "minimum": 0 },
     "experience_level": { "enum": ["junior", "mid", "senior", "lead", null] },
     "english_level": { "enum": ["A1", "A2", "B1", "B2", "C1", "C2", "native", null] },
+    "vacancy_languages": { "type": "array", "items": { "type": "string", "pattern": "^[a-z]{2}$" }, "description": "ISO 639-1 codes of languages the user can apply in; empty = no language filter" },
     "work_permit_countries": { "type": "array", "items": { "type": "string" } },
     "max_vacancy_age_days": { "type": ["integer", "null"], "minimum": 1 },
     "telegram_vacancy_max_age_days": { "type": ["integer", "null"], "minimum": 1 },

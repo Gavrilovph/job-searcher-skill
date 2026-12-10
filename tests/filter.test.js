@@ -174,6 +174,62 @@ test('english above profile -> review; work permit missing -> review', () => {
   assert.equal(crit(r, 'work_permit').result, 'review');
 });
 
+// ---------- vacancy language ----------
+
+const LANG = normalizeProfile({ job_title: 'frontend developer', vacancy_languages: ['RU', 'en'] }).profile;
+const langOf = (title, desc) => crit(evaluate(vacancy(title, desc), LANG, NOW), 'language');
+
+test('language: skip when vacancy_languages is not configured', () => {
+  assert.equal(crit(evaluate(vacancy('Frontend Developer', 'Wir suchen dich.'), AUDIT, NOW), 'language').result, 'skip');
+});
+
+test('language: German, French, Spanish texts are blocked by text language', () => {
+  const de = langOf('Frontend Developer (Vue.js)', 'Wir suchen einen Frontend Entwickler für unser Team. Du arbeitest mit Vue 3 und TypeScript und bist Teil eines agilen Teams, das an der Weiterentwicklung unserer Plattform arbeitet. Wir bieten dir flexible Arbeitszeiten und die Möglichkeit, remote zu arbeiten.');
+  assert.equal(de.reason_code, 'vacancy-language:de');
+  const fr = langOf('Développeur Frontend', 'Nous recherchons un développeur frontend pour rejoindre notre équipe. Vous travaillerez avec Vue.js et participerez à la conception des interfaces de la plateforme. Le poste est en télétravail complet avec des réunions dans la semaine.');
+  assert.equal(fr.reason_code, 'vacancy-language:fr');
+  const es = langOf('Desarrollador Frontend', 'Buscamos un desarrollador frontend para nuestro equipo de producto. Trabajarás con Vue.js y colaborarás con el equipo de diseño para crear interfaces que los usuarios disfruten. Somos una empresa con trabajo remoto para toda la región.');
+  assert.equal(es.reason_code, 'vacancy-language:es');
+});
+
+test('language: Russian and English texts pass, including heavy tech-term mixes', () => {
+  assert.equal(langOf('Frontend-разработчик (Vue 3)', 'Ищем frontend-разработчика в продуктовую команду. Стек: Vue 3, Pinia, Vite, TypeScript, REST API, Tailwind CSS. Удалённо, полная занятость.').result, 'pass');
+  assert.equal(langOf('Frontend Developer', 'We are looking for a frontend developer to join our team. You will work with Vue 3 and Pinia on our checkout and payment flows. This is a fully remote role with flexible hours.').result, 'pass');
+});
+
+test('language: bilingual post with a substantial English part passes', () => {
+  const r = langOf('Frontend Developer', 'We are looking for a frontend developer to join our team and work with Vue 3 on the web app. You will own features end to end. Wir freuen uns auf deine Bewerbung und das Team.');
+  assert.equal(r.result, 'pass');
+});
+
+test('language: required foreign language in an English text is blocked', () => {
+  for (const desc of [
+    'Requirements: 2+ years with Vue. Fluent German is required for client communication.',
+    'Requirements: Vue 3, Pinia. German (C1) and English (B2).',
+    'You have fluency in English and German and enjoy working with clients.',
+    'Requirements: Vue.js experience, Deutschkenntnisse auf C1-Niveau.',
+  ]) assert.equal(langOf('Frontend Developer', desc).reason_code, 'language-required:de', desc);
+  assert.equal(langOf('Angular Developer with German', 'Remote role for a frontend developer.').reason_code, 'language-required:de');
+});
+
+test('language: required foreign language in a Russian text is blocked', () => {
+  assert.equal(langOf('Frontend-разработчик', 'Требования: опыт с Vue 3 от 2 лет, знание немецкого языка обязательно.').reason_code, 'language-required:de');
+});
+
+test('language: optional foreign language, nationality and lowercase words do not block', () => {
+  for (const desc of [
+    'Requirements: Vue 3, Pinia. German is a plus.',
+    'Nice to have:\nFluent German.',
+    'Будет плюсом знание немецкого языка.',
+    'We are a German company building payment products for the EU market, the team works in English.',
+    'You care about UI polish skills and pixel-perfect layouts with Vue.',
+  ]) assert.equal(langOf('Frontend Developer', desc).result, 'pass', desc);
+});
+
+test('language: non-Latin scripts outside the list are blocked', () => {
+  assert.equal(langOf('Frontend Developer', 'Ֆրոնտենդ ծրագրավորող, աշխատանք հեռավար, Vue 3 փորձ առնվազն երկու տարի, թիմում աշխատելու հմտություններ').reason_code, 'vacancy-language:hy');
+});
+
 test('employer exclusion matches across legal forms', () => {
   const p = normalizeProfile({ ...AUDIT, employer_exclusions: ['Рога и Копыта'] }).profile;
   const r = evaluate(vacancy('Системный аналитик', 'Описание.', { work_format: 'remote', company: 'ООО «Рога и Копыта»' }), p, NOW);

@@ -80,6 +80,7 @@ Let's set up your search profile. Answer everything at once — I'll remember it
     (This determines which vacancies require permits you don't have — those will be flagged, not hidden.)
 13. English level: A1 / A2 / B1 / B2 / C1 / C2 / Native
     (Vacancies requiring a higher level than yours will be flagged in the report.)
+13a. In which languages can you apply? (vacancies written in other languages or requiring another language will be hidden; e.g. Russian, English): ___
 14. Telegram vacancies: how fresh should they be? (vacancies and channels older than this many days are skipped; default 30 days): ___
 15. Job platforms (hh.ru, LinkedIn, etc.): how fresh should vacancies be? (vacancies older than this many days are skipped; default 30 days): ___
 16. How often should the skill do a full search for new Telegram channels and platforms? (every N days; between those runs it only re-reads the posts of channels it already knows; default 7 days): ___
@@ -109,6 +110,7 @@ After the user responds:
   - `cover_letter_title_exclusions: [list]`
   - `work_permit_countries: [list]`
   - `english_level: [B1/B2/C1/etc]`
+  - `vacancy_languages: [list]` — answer 13a as ISO 639-1 codes (e.g. `[ru, en]`)
   - `max_vacancy_age_days: [N]` — freshness of vacancies on platforms, default 30 if the user does not answer
   - `telegram_vacancy_max_age_days: [N]` — freshness of Telegram vacancies, default 30 if the user does not answer
 

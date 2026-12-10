@@ -4,7 +4,7 @@ import { checkSalary } from './salary.js';
 import { normCompany } from './dedup.js';
 
 // Every evaluation produces exactly one result per criterion, in this order.
-export const MANDATORY_CRITERIA = Object.freeze(['experience', 'role', 'geo', 'work_format', 'salary', 'global_blockers', 'tech_blockers', 'freshness', 'history', 'work_permit', 'english']);
+export const MANDATORY_CRITERIA = Object.freeze(['experience', 'role', 'geo', 'work_format', 'salary', 'global_blockers', 'tech_blockers', 'freshness', 'history', 'work_permit', 'english', 'language']);
 
 const res = (criterion, result, reason_code, extra = {}) => ({ criterion, result, reason_code, evidence: null, source_id: null, complete: true, ...extra });
 
@@ -319,6 +319,107 @@ function english(o, p, docs) {
     : res('english', 'pass', 'english-ok', { evidence, source_id });
 }
 
+// Latin-script languages are told apart by function words; tech terms are never in these lists.
+const STOPWORDS = Object.fromEntries(Object.entries({
+  en: 'the and with for you we our your are will to of is be this that from have or on',
+  de: 'der die das und mit für wir sie ist ein eine zu von auf bei dich deine ihre oder nicht auch über sind werden',
+  fr: 'le la les et des une pour avec nous vous est dans sur du au vos votre notre',
+  es: 'el los las con para una del que por somos nuestro nuestra como',
+  pt: 'os com para uma do da dos das que em você nosso nossa não',
+  it: 'il gli della delle con per una che sono nostro nostra di è',
+  nl: 'het een met voor wij jij je van op zijn ons onze niet',
+  pl: 'się jest oraz dla nie jako przez który będzie na',
+  tr: 've bir ile için bu olarak olan çok',
+}).map(([lang, words]) => [lang, new Set(words.split(' '))]));
+
+const SCRIPTS = {
+  ar: /\p{Script=Arabic}/gu, he: /\p{Script=Hebrew}/gu, zh: /\p{Script=Han}/gu, ja: /[\p{Script=Hiragana}\p{Script=Katakana}]/gu,
+  ko: /\p{Script=Hangul}/gu, hy: /\p{Script=Armenian}/gu, ka: /\p{Script=Georgian}/gu, el: /\p{Script=Greek}/gu,
+  th: /\p{Script=Thai}/gu, hi: /\p{Script=Devanagari}/gu,
+};
+
+// Share of the text per language; 'und' = Latin text without recognisable function words.
+function languageShares(text) {
+  const letters = (text.match(/\p{L}/gu) || []).length;
+  if (letters < 40) return null;
+  const count = re => (text.match(re) || []).length;
+  const shares = {};
+  const cyr = count(/\p{Script=Cyrillic}/gu);
+  if (cyr) shares[count(/[іїєґІЇЄҐ]/gu) >= 3 ? 'uk' : 'ru'] = cyr / letters;
+  for (const [lang, re] of Object.entries(SCRIPTS)) { const n = count(re); if (n) shares[lang] = n / letters; }
+  const latin = count(/\p{Script=Latin}/gu) / letters;
+  if (latin) {
+    const words = text.toLowerCase().match(/\p{L}+/gu) || [];
+    const hits = Object.fromEntries(Object.keys(STOPWORDS).map(l => [l, words.filter(w => STOPWORDS[l].has(w)).length]));
+    const total = Object.values(hits).reduce((a, n) => a + n, 0);
+    if (total < 3) shares.und = latin;
+    else for (const [l, n] of Object.entries(hits)) if (n) shares[l] = (shares[l] || 0) + latin * n / total;
+  }
+  return shares;
+}
+
+const LANGUAGE_NAMES = {
+  de: ['German', 'Deutsch', 'немецк'], fr: ['French', 'Français', 'французск'], es: ['Spanish', 'Español', 'испанск'],
+  pt: ['Portuguese', 'Português', 'португальск'], it: ['Italian', 'Italiano', 'итальянск'], nl: ['Dutch', 'Nederlands', 'нидерландск', 'голландск'],
+  pl: ['Polish', 'Polski', 'польск'], cs: ['Czech', 'чешск'], sv: ['Swedish', 'шведск'], fi: ['Finnish', 'финск'], da: ['Danish', 'датск'],
+  no: ['Norwegian', 'норвежск'], tr: ['Turkish', 'турецк'], uk: ['Ukrainian', 'украинск'], he: ['Hebrew', 'иврит'], ar: ['Arabic', 'арабск'],
+  zh: ['Chinese', 'Mandarin', 'китайск'], ja: ['Japanese', 'японск'], ko: ['Korean', 'корейск'], hy: ['Armenian', 'армянск'],
+  en: ['English', 'английск'], ru: ['Russian', 'русск'],
+};
+const LEVEL_BEFORE = '(?:fluent|native|business|professional|proficient|excellent|very\\s+good|good|strong|working|full|advanced|conversational|C1|C2|B1|B2)[\\s-]+(?:level\\s+(?:of\\s+)?)?';
+const LEVEL_AFTER = '[\\s-]+(?:\\(?(?:C1|C2|B1|B2)\\)?|(?:is\\s+)?(?:required|mandatory|a\\s+must|essential)|speaking|speaker|fluency|proficiency|skills)';
+// English names are proper nouns: lowercase «polish» / «german» in prose is not a language.
+const nameRegex = name => /^[A-Z]/.test(name) ? `(?<![\\p{L}])${name}(?![\\p{L}])` : `(?<![\\p{L}])${name}\\p{L}*`;
+const RU_LEVEL = /обязател|необходим|требуется|знание|владение|свободн|уверенн|разговорн|(?<![\p{L}\p{N}])(?:B1|B2|C1|C2)(?![\p{L}\p{N}])/iu;
+
+function requiredLanguage(text, lang, inTitle) {
+  for (const name of LANGUAGE_NAMES[lang]) {
+    const n = nameRegex(name);
+    if (inTitle) {
+      const m = new RegExp(n, 'u').exec(text);
+      if (m) return m;
+      continue;
+    }
+    const patterns = /^[A-Z]/.test(name)
+      ? [`(?<![\\p{L}])${LEVEL_BEFORE}${n}`, `${n}${LEVEL_AFTER}`, `(?:fluency|proficiency)\\s+in\\s+(?:\\p{L}+\\s+and\\s+)?${n}`, `${n}-speaking`]
+      : [`${n}[^.\\n]{0,25}язык|язык\\p{L}*\\s*[:\\-–—]?\\s*${n}`];
+    if (lang === 'de') patterns.push('deutschkenntnisse|(?:fließend\\p{L}*|verhandlungssicher\\p{L}*|sehr\\s+gute\\p{L}*)\\s+deutsch|deutsch\\s+(?:fließend|verhandlungssicher|auf\\s+C1)');
+    for (const src of patterns) {
+      for (const m of text.matchAll(new RegExp(src, /^[A-Z]/.test(name) ? 'gu' : 'giu'))) {
+        const hit = { text, index: m.index, match: m[0], field: 'description' };
+        const { sentence } = context(hit);
+        if (OPTIONAL_MARKERS.test(sentence) || sectionKind(hit) === 'optional') continue;
+        if (/^[A-Z]/.test(name) || RU_LEVEL.test(sentence)) return m;
+      }
+    }
+  }
+  return null;
+}
+
+function language(o, p, docs) {
+  const allowed = p.vacancy_languages || [];
+  if (!allowed.length) return res('language', 'skip', 'language-not-configured');
+  const foreign = Object.keys(LANGUAGE_NAMES).filter(l => !allowed.includes(l));
+  for (const d of docs) {
+    for (const [field, text] of [['title', d.title], ['description', d.description]]) {
+      if (!text) continue;
+      for (const l of foreign) {
+        const m = requiredLanguage(text, l, field === 'title');
+        if (m) return res('language', 'block', 'language-required:' + l, { evidence: quote(text, m.index, m[0].length), source_id: d.id });
+      }
+    }
+  }
+  const titleOnly = docs.every(d => d.description == null);
+  const shares = languageShares(docs.map(d => `${d.title}\n${d.description || ''}`).join('\n'));
+  if (!shares) return res('language', 'pass', titleOnly ? 'checked-title-only' : 'language-not-detected', { complete: !titleOnly });
+  const [top, topShare] = Object.entries(shares).sort((a, b) => b[1] - a[1])[0];
+  const allowedShare = Math.max(0, ...allowed.map(l => shares[l] || 0));
+  if (top === 'und' || allowed.includes(top) || allowedShare >= topShare * 0.3) {
+    return res('language', 'pass', top === 'und' && !allowedShare ? 'language-not-detected' : 'vacancy-language-ok', { evidence: top, complete: !titleOnly });
+  }
+  return res('language', 'block', 'vacancy-language:' + top, { evidence: docs.find(d => d.description)?.description.slice(0, 120) || docs[0].title, source_id: o.id });
+}
+
 // ---------- entry point ----------
 
 // o: an opportunity from dedupVacancies() (or a normalized vacancy). p: normalized profile (scripts/profile.js).
@@ -327,7 +428,7 @@ export function evaluate(o, p, now = new Date()) {
   const criteria = [
     experience(o, p, docs), role(o, p, docs), geo(o, p, docs), workFormat(o, p, docs), salary(o, p),
     globalBlockers(o, p, docs), techBlockers(o, p, docs), freshness(o, p, now), history(o),
-    workPermit(o, p, docs), english(o, p, docs),
+    workPermit(o, p, docs), english(o, p, docs), language(o, p, docs),
   ];
   const blocks = criteria.filter(c => c.result === 'block');
   const reviews = criteria.filter(c => c.result === 'review' || !c.complete);

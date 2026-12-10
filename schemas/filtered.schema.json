@@ -54,7 +54,7 @@
               "review_reasons": { "type": "array", "items": { "type": "string" } },
               "criteria": {
                 "type": "array",
-                "minItems": 11,
+                "minItems": 12,
                 "items": {
                   "type": "object",
                   "required": ["criterion", "result", "reason_code", "complete"],

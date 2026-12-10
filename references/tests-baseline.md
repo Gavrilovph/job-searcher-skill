@@ -11,11 +11,11 @@ No dependencies, no network. Fixed clock in tests: `2026-12-10T12:00:00Z`.
 
 ## Result
 
-`npm test` → **227 tests, 227 pass, 0 fail, 0 todo, exit code 0.**
+`npm test` → **235 tests, 235 pass, 0 fail, 0 todo, exit code 0.**
 
 | Suite | Module | Tests | Pass |
 |---|---|---|---|
-| `tests/filter.test.js` | `scripts/filter.js` `evaluate()` | 76 | 76 |
+| `tests/filter.test.js` | `scripts/filter.js` `evaluate()` | 84 | 84 |
 | `tests/report.test.js` | `scripts/report.js` + `templates/report.md` | 18 | 18 |
 | `tests/rank.test.js` | `scripts/rank.js` | 11 | 11 |
 | `tests/feedback.test.js` | `scripts/feedback.js` + dedup links + pipeline | 9 | 9 |
@@ -75,3 +75,4 @@ No dependencies, no network. Fixed clock in tests: `2026-12-10T12:00:00Z`.
 | v2.1 | + report generator, handoff schemas | 177/177 |
 | v2.2 | + run state, lock, recovery, scan windows, history, metrics, platform registry | 206/206 |
 | v2.3 | + ranking, feedback | 227/227 |
+| v2.3 + language | + vacancy language criterion | 235/235 |

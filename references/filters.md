@@ -26,6 +26,7 @@
 | `max_vacancy_age_days`, `telegram_/threads_vacancy_max_age_days` | freshness | — |
 | `work_permit_countries` | work_permit | — |
 | `english_level` | english | — |
+| `vacancy_languages` (ISO 639-1, e.g. `[ru, en]`) | language | — |
 
 A term present in both global and tech lists acts as global (a warning is emitted).
 
@@ -39,7 +40,7 @@ A term present in both global and tech lists acts as global (a warning is emitte
   evaluated_at }
 ```
 
-**All 11 criteria are always present, in this order:** experience, role, geo, work_format, salary, global_blockers, tech_blockers, freshness, history, work_permit, english. `skip` = not configured in the profile.
+**All 12 criteria are always present, in this order:** experience, role, geo, work_format, salary, global_blockers, tech_blockers, freshness, history, work_permit, english, language. `skip` = not configured in the profile.
 
 **Decision:** any `block` → `block`; else any `review` or `complete: false` → `needs_review`; else `pass`. Missing information is never a silent pass and never a silent block.
 
@@ -58,6 +59,7 @@ A term present in both global and tech lists acts as global (a warning is emitte
 | history | `already-applied`, `dismissed-by-user` | `possible-duplicate` | new / seen before |
 | work_permit | — | vacancy requires a permit for a country not in profile | no requirement found; skip if not configured |
 | english | — | required level above profile | otherwise; skip if not configured |
+| language | `language-required:L` — a language outside `vacancy_languages` is required (title mention; level/requirement next to the name: «fluent German», «German (C1)», «fluency in English and German», «Deutschkenntnisse», «знание немецкого языка обязательно»); `vacancy-language:L` — the text is mainly in another language (script share; Latin languages by function words; an allowed language with ≥ 30 % of the dominant share passes) | — | optional mentions («is a plus», «будет плюсом», optional section), nationality («German company»), lowercase words; text too short or undetected → pass (`language-not-detected`); skip if not configured |
 
 ### Tech blocker position rules (deterministic fallback)
 
@@ -102,7 +104,7 @@ Phrases: «удалённо по/из России/РФ», «на террито
 ## Agent 2 (Filter) — exit checklist
 
 - [ ] Every opportunity from Agent 1.5 was passed to `evaluate()`; none skipped or sampled.
-- [ ] Every result has `decision`, all 11 `criteria`, `blocked_reason` for blocks and `review_reasons` for reviews.
+- [ ] Every result has `decision`, all 12 `criteria`, `blocked_reason` for blocks and `review_reasons` for reviews.
 - [ ] `semantic_evidence[]` quotes are verbatim; nothing was decided by the agent outside `evaluate()`.
 - [ ] Counts of pass / needs_review / block and the top blocked reasons are written to the run state for the report.
 
