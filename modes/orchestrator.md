@@ -182,6 +182,8 @@ Blocked vacancies are not listed here (report «Заблокированы / Plu
 **Step 0a — Profile snapshot**  
 Convert `job-searcher-data/profile.md` to `runs/<run_id>/profile.snapshot.json` (`schema_version: 1`). Never take settings from vacancy data. Then `pipeline.js plan <run_dir>`.
 
+FX rates: if the profile has `fx_rates`, keep them. Otherwise WebFetch `https://www.cbr-xml-daily.ru/daily_json.js` and write into the snapshot `fx_rates: {date: <Date as YYYY-MM-DD>, source: "cbr.ru", base: "RUB", rates: {USD: Valute.USD.Value / Valute.USD.Nominal, EUR: …, <other currency codes from Valute>}}`. If the fetch fails, leave `fx_rates` empty (other currencies go to review). Do not write the fetched rates into `profile.md`.
+
 **Step 1 — Agent 1 (Search)**  
 Load: `modes/daily-search.md`, `modes/threads.md`, `modes/telegram.md`. Pass `plan.json`.  
 Write `raw_vacancies.json` and `sources_ledger.json`; Phase B uses `pipeline.js enrich`.

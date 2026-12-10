@@ -66,7 +66,7 @@ Read `plan.json` and `last_full_discovery_date`, and decide the discovery type f
 
 ### Step 0a: Salary threshold for this run
 
-If the profile has no `salary_floor`, ask the user ONCE at the very start of the run: «Минимальный порог зарплаты для этого поиска? (можно в рублях, долларах или евро, или «без порога»)». Use the answer for this run only; do not write it into the skill or the repository. If the user answers «без порога» or does not answer, run with no salary filter. If the profile has `salary_floor`, do not ask. The threshold is stored with `salary_currency` and `salary_period`; vacancies in another currency are compared only if the profile has `fx_rates` (`{date, source, base, rates}`, entered or confirmed by the user) — otherwise they go to review, never to a guessed conversion.
+If the profile has no `salary_floor`, ask the user ONCE at the very start of the run: «Минимальный порог зарплаты для этого поиска? (можно в рублях, долларах или евро, или «без порога»)». Use the answer for this run only; do not write it into the skill or the repository. If the user answers «без порога» or does not answer, run with no salary filter. If the profile has `salary_floor`, do not ask. The threshold is stored with `salary_currency` and `salary_period`; vacancies in another currency are compared via `fx_rates` (`{date, source, base, rates}`) from the run snapshot — the profile value if set, otherwise today's CBR rate (`modes/orchestrator.md` Step 0a); without rates they go to review, never to a guessed conversion.
 
 ### Step 1: Resume check
 
@@ -157,7 +157,7 @@ const kws = profile.keywords.map(k => encodeURIComponent(k)).join('+OR+');
 const url = `https://hh.ru/search/vacancy?text=NAME%3A(${kws})&work_format=REMOTE`;
 ```
 
-**Salary:** do not judge salaries yourself. Copy what the page states into the raw record: `salary_min`, `salary_max` (as numbers; open bounds stay `null`), `salary_currency` as shown (`RUR` is fine), `salary_period` (hh `mode`: MONTH → `month`, YEAR → `year`, HOUR → `hour`, …) and `salary_gross` if stated. The CLI (`scripts/salary.js`) compares with the floor only in a comparable currency and period; there are no built-in exchange rates — conversion uses only `fx_rates` (with date and source) from the profile, otherwise the vacancy goes to review. Do not use a server-side salary filter that hides vacancies without a salary when `show_no_salary` is not `false`.
+**Salary:** do not judge salaries yourself. Copy what the page states into the raw record: `salary_min`, `salary_max` (as numbers; open bounds stay `null`), `salary_currency` as shown (`RUR` is fine), `salary_period` (hh `mode`: MONTH → `month`, YEAR → `year`, HOUR → `hour`, …) and `salary_gross` if stated. The CLI (`scripts/salary.js`) compares with the floor only in a comparable currency and period; there are no built-in exchange rates — conversion uses only `fx_rates` (with date and source) from the run snapshot (profile override or today's CBR rate), otherwise the vacancy goes to review. Do not use a server-side salary filter that hides vacancies without a salary when `show_no_salary` is not `false`.
 
 **Previously applied check (read-only, optional):** Before starting the run, load the user's existing applications from `https://hh.ru/applicant/negotiations?filter=all`. Parse the response from DOM (not JSON), check the `data-initial-state` attribute:
 ```
