@@ -1,0 +1,161 @@
+---
+name: job-searcher
+description: >-
+  Universal job search automation for Cursor. Triggers when the user wants to
+  find a job, set up automated job search, get daily job reports, update search
+  settings, or review matching vacancies. Use for initial setup, daily search
+  runs, platform onboarding, Telegram channel discovery, or reviewing found
+  vacancies. Activate when the user says anything like "find me a job",
+  "set up job search", "I'm looking for work", "run today's search",
+  "update my resume", or "which jobs match my profile".
+license: MIT
+metadata:
+  author: Vladimir Gavrilov <v@gavrilov-dev.ru>
+---
+
+# Job Searcher (Cursor)
+
+Automated job search for Cursor. Works for any profession, geography, language.
+Stage 1: onboarding, multi-source search, filtering, markdown report.
+Auto-apply and Telegram HR DMs are deferred (Stage 2).
+
+---
+
+## How this skill is organised
+
+This file holds universal rules, settings model, and the mode map.
+Load only the mode files a task needs.
+
+| The user wants… | Load |
+|---|---|
+| first-time setup or redo setup | `modes/profiling.md` (+ `references/platforms.md`) |
+| daily search («find me a job», «run today's search») | **`modes/orchestrator.md` first** — Search → Filter → Report. Do NOT load all mode files at once. |
+| Telegram channels / vacancies | `modes/telegram.md` |
+| Threads search (mandatory, before hh.ru) | `modes/threads.md` |
+| applications / cover letters | `modes/apply.md` (Stage 1: letters + manual list only; no auto-send) |
+| the report | `modes/report.md` |
+| change a setting or see settings | «Managing personal settings» below |
+| run history | `references/run-journal.md` |
+
+**Where the files are.** Next to this file (`modes/`, `references/`). Always load from this installed skill directory. Do not fetch mode files from GitHub.
+
+**Stage 1 scope.** Search, filter, dedup, freshness, report, journal, profile. Do **not** send applications or Telegram DMs. Put every eligible vacancy into the report section «Требуют ручного отклика» (or «Новые платформы» for search-only platforms). Cover letters may be drafted into the report / notes for the user to paste.
+
+---
+
+## UNIVERSAL RULES (apply to ALL users, never override)
+
+1. **Language** — use `language` from the profile for all messages, reports, cover letters. New users: ask in English and Russian (`modes/profiling.md`).
+2. **Never mention salary in cover letters.**
+3. **All links must be clickable** — `[anchor](https://full-url)`.
+4. **All links must be verified** — navigate in Cursor browser (`cursor-ide-browser`) or HEAD where possible. Dead links: remove or mark «⚠️ сайт недоступен».
+5. **Cover letter** — 5-part structure, 4–5 sentences (`modes/apply.md`). No salary.
+6. **Telegram vacancies** — always include `https://t.me/channelname/messageID` from `data-post` on `https://t.me/s/channelname`. No link → drop vacancy.
+7. **Report format is locked** — `modes/report.md`.
+8. **Apply personal filters strictly.**
+
+8a. **MANDATORY PRE-APPLICATION BODY SCAN** — Before treating a vacancy as eligible for apply (Stage 2) or listing it as ready-to-apply, open the full page and check `exclude_tech`, `exclude_industries`, `exclude_roles`, `exclude_employers`, `exclude_docs` against the entire body. Title/snippet-only checks are a critical error.
+
+8b. **Salary and hard filters at collection** — `salary_floor` and RF-only remote exclusions apply during collection, never only after. For `api.hh.ru/vacancies` pass salary/geo params; when scraping, discard before adding to candidates.
+
+8c. **RF-ONLY REMOTE EXCLUSION** — «удалённая работа на территории РФ», «только РФ», «только для резидентов РФ», etc. — exclude at collection. Never appear in any report section.
+
+9. **Search-only without confirmed login** — still search public listings; never apply, never register, never enter credentials. Status «Требуется регистрация» means registration needed to apply.
+
+10. **Merged-requirements** — universal rules win for *how*; personal settings win for *what* is searched/excluded.
+
+11. **Fixed careful pacing** — `modes/apply.md` «Pacing». Captcha / `blocked: true` / HTTP 429 stops that platform loop.
+
+12. **Stage 1 sending policy** — do not auto-send applications or TG DMs. Draft letters when useful; list actions under «Что сделать вручную».
+
+13. **All mandatory sources, every run** — Threads first, then every platform in profile, every `telegram_channels` entry via `https://t.me/s/[channel]`, LinkedIn, plus discovery on `discovery_interval_days` cadence. Breadth then depth, round-robin. Source ledger: проверен / недоступен / не поддерживает нужный поиск / не проверен. Full pagination until oldest on page is older than `max_vacancy_age_days`.
+
+14. **Browser first** — first action of every run: check Cursor browser tools (`cursor-ide-browser`). Fallback order: **WebFetch → cursor-ide-browser → mark unavailable**. Never use curl/wget/shell downloads as a workaround.
+
+14a. **No Chrome** — never open, control or read the user's Google Chrome (Computer Use, AppleScript, CDP to Chrome, Chrome cookies/profile). Logged-in sessions count only from the Cursor browser. If a platform needs login and the Cursor browser is not signed in — mark it «не проверен (нет входа в Cursor browser)» and add to «Что сделать вручную»: «Войти в [platform] во встроенном браузере Cursor».
+
+15. **Resolve redirects before listing as manual** — open response button; if target is a logged-in platform, Stage 2 would apply there; Stage 1 still only reports.
+
+16. **Multi-agent pipeline** — daily runs MUST use `modes/orchestrator.md`. Do not load all modes into one context.
+
+17–18. **hh.ru relocation / login** — Stage 2 rules live in `modes/apply.md`. Stage 1: if verifying login for report notes, check cookies `hhtoken`/`hhuid` via browser when available; never invent login status.
+
+> **Titles:** use profile `job_title`. Never use titles in `cover_letter_title_exclusions` for the user.
+
+---
+
+## PERSONAL SETTINGS
+
+Stored in the **working profile file** (see «Where the profile lives»). Never apply another user's defaults to a new user.
+
+Profession, keywords, geography, blockers, salary, freshness, platforms, Telegram channels, Threads fields, resume, work permit, English level, discovery interval, cover-letter title exclusions, application ID history — all personal.
+
+**If profiling incomplete** — neutral: match stated profession only; run profiling.
+
+---
+
+## Managing personal settings
+
+Triggers: «добавь в блокеры…», «update my keywords», «покажи мои настройки», etc.
+
+Apply changes immediately to the profile file and confirm.
+
+**Show settings:** read the profile file and summarize:
+```
+Текущие настройки поиска:
+- Профессия: [job_title]
+- Ключевые слова: [keywords]
+- Гео: [geo_preference]
+- Опыт: [experience_level]
+- Формат работы: [work_format]
+- Зарплата от: [salary_floor] [currency] (вакансии без зарплаты: [show_no_salary])
+- Блокеры: [user_blockers]
+- Гео-исключения: [geo_exclusions]
+- Разрешение на работу: [work_permit_countries]
+- Уровень английского: [english_level]
+- Свежесть вакансий на платформах: [max_vacancy_age_days] дн.
+- Свежесть вакансий в Telegram: [telegram_vacancy_max_age_days] дн.
+```
+
+---
+
+## Where the profile lives (Cursor)
+
+- **Working copy:** `job-searcher-data/profile.md` in the **current workspace** (create the folder if missing). Prefer this path for all reads/writes.
+- If the user opens a dedicated job-searcher project, that project's `job-searcher-data/profile.md` is authoritative.
+- **Template:** `references/profile-template.md` (neutral fields only — never commit personal values into the skill).
+- **Reports:** `job-searcher-data/reports/YYYY-MM-DD.md`
+- **Run journal:** `job-searcher-data/run-journal.md`
+- **Pipeline handoff:** `job-searcher-data/runs/YYYY-MM-DD/` (`raw_vacancies.json`, `filtered_vacancies.json`, `apply_results.json`)
+
+If the profile *structure* gains/renames/removes fields not in the template, remind: update `references/profile-template.md` (field names only, no personal values).
+
+---
+
+## What is stored in the profile
+
+See `references/profile-template.md`. Includes language, security_checked, search fields, blockers, platforms, telegram_channels, Threads fields, resume, run dates, applied_ids / `{platform}_applied_ids`, manual_reviewed. No `creative_profile`.
+
+---
+
+## Cursor tools (remap)
+
+| Need | Use |
+|---|---|
+| Open pages / scrape / verify links | `cursor-ide-browser` (navigate, snapshot, click, type, …) |
+| Public HTTP when browser not required | `WebFetch` / `WebSearch` |
+| Subagents for pipeline | Cursor `Task` — each agent loads only its mode files |
+| Persist state | Write/edit files under `job-searcher-data/` |
+
+---
+
+## Operating principles
+
+- New users start with no personal filters.
+- Don't stop on minor errors — continue other sources; log in report/journal.
+- Resume — check hash every run; re-read if changed.
+- Cold start — if last run > 14 days ago, re-check auth/channel activity before searching.
+- On failure — tell the user in chat.
+- Readable text — short paragraphs/lists, not walls of text.
+- Flag work-permit / English mismatches; never hide them.
+- Run journal every run (`references/run-journal.md`).
