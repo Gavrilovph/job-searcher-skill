@@ -90,7 +90,10 @@ export function buildReportModel({ filtered, ledger, applyResults = [], profile,
   const newSources = new Set(ledger.sources.filter(s => s.new_platform).map(s => s.source_id));
   const visible = filtered.results.filter(r => r.evaluation.decision !== 'block');
   const blocked = filtered.results.filter(r => r.evaluation.decision === 'block');
-  const order = (a, b) => (a.evaluation.decision === b.evaluation.decision ? 0 : a.evaluation.decision === 'pass' ? -1 : 1);
+  const READINESS = { ready: 0, needs_info: 1, needs_review: 2 };
+  const order = (a, b) => (a.evaluation.decision === b.evaluation.decision ? 0 : a.evaluation.decision === 'pass' ? -1 : 1)
+    || (READINESS[a.ranking?.readiness] ?? 3) - (READINESS[b.ranking?.readiness] ?? 3)
+    || (b.ranking?.fit_score ?? -1) - (a.ranking?.fit_score ?? -1);
 
   return {
     now, profile,

@@ -52,7 +52,7 @@
       "type": "object",
       "required": ["criterion", "term", "classification", "quote"],
       "properties": {
-        "criterion": { "enum": ["tech_blocker", "global_blocker", "geo", "work_format", "experience", "english", "work_permit", "role"] },
+        "criterion": { "enum": ["tech_blocker", "global_blocker", "geo", "work_format", "experience", "english", "work_permit", "role", "skill"] },
         "term": { "type": "string" },
         "classification": { "enum": ["required", "optional", "negated", "ambiguous", "unknown", "context"] },
         "quote": { "type": "string" },

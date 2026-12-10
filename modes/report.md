@@ -39,6 +39,8 @@ Warnings (work permit, English, unknown salary period, possible duplicate…) ar
 
 **Invitations.** If the read-only negotiations check saw invitations, add each one not older than `pending_item_max_age_days` (default 60) to `manual_actions[]` with its link, newest first.
 
+**Order.** Inside «Требуют ручного отклика» and «Новые платформы» rows go: `pass` before `needs_review`, then `ready` before `needs_info`, then by `fit_score` (`references/filters.md` «Ranking»). The score itself is not shown — the locked format has no column for it.
+
 **Run journal.** After the report run `pipeline.js finish <run_dir>`: it writes the journal entry (`references/run-journal.md`), history and `sources.json`.
 
 ---

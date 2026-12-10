@@ -1,4 +1,4 @@
-# Test baseline (v2.2)
+# Test baseline (v2.3)
 
 Generated from the actual output of `npm test` on 2026-12-10, Node v22.18.0. Regenerate this file whenever test counts change; never edit numbers by hand.
 
@@ -11,12 +11,14 @@ No dependencies, no network. Fixed clock in tests: `2026-12-10T12:00:00Z`.
 
 ## Result
 
-`npm test` → **206 tests, 206 pass, 0 fail, 0 todo, exit code 0.**
+`npm test` → **227 tests, 227 pass, 0 fail, 0 todo, exit code 0.**
 
 | Suite | Module | Tests | Pass |
 |---|---|---|---|
 | `tests/filter.test.js` | `scripts/filter.js` `evaluate()` | 76 | 76 |
-| `tests/report.test.js` | `scripts/report.js` + `templates/report.md` | 17 | 17 |
+| `tests/report.test.js` | `scripts/report.js` + `templates/report.md` | 18 | 18 |
+| `tests/rank.test.js` | `scripts/rank.js` | 11 | 11 |
+| `tests/feedback.test.js` | `scripts/feedback.js` + dedup links + pipeline | 9 | 9 |
 | `tests/state.test.js` | `scripts/{storage,state,metrics}.js` + run lifecycle | 15 | 15 |
 | `tests/sources.test.js` | `scripts/sources.js` | 10 | 10 |
 | `tests/config.test.js` | `config/platforms.json`, `config/defaults.json` | 4 | 4 |
@@ -37,6 +39,8 @@ No dependencies, no network. Fixed clock in tests: `2026-12-10T12:00:00Z`.
 - **Report**: locked 7 sections, zero sends, every opportunity accounted once, links without tracking, TG message links, hidden-block counts, ledger + manual actions, new-platform routing, 👁 for seen, empty run, handoff validation (apply_results with a send, unknown id, wrong policy, missing criteria, bad ledger status), self-check on tampered output.
 - **Run lifecycle**: atomic writes, corrupt JSONL reported (not skipped), lock (O_EXCL, stale takeover, exit 4 on a concurrent `init`), unique `run_id`, recovery from `state.json` at every phase with schema-checked artifacts, failed phase recorded, idempotent `finish`, history + metrics + journal.
 - **Scan state**: first / incremental (overlap) / full rescan (interval, changed criteria), watermark advanced only for checked scans, partial keeps watermark and stores cursor, exclusions, round-robin enrichment with `batch_size`, link cache TTL.
+- **Ranking**: fixed factor order and default weights, unknown ≠ misfit (completeness drops, fit does not), high fit + low completeness never ready, review/block handling, skills only from verified evidence and confirmed profile skills, proportional experience, partial geo/format and salary, configurable weights/threshold, feedback examples with capping; report order ready → needs_info → fit.
+- **Feedback**: append-only log with undo (double undo / undo of undo refused), invalid input refused, corrupt line stops the run, effects (history by identity key, latest pair verdict, company exclusion only proposed), dedup `same` / `different` (incl. forbidding identity merges, never joining two ids of one platform), dismiss → hidden block and undo restores, profile and decisions unchanged by a company proposal.
 - **Integration** (`tests/fixtures/run/`): HH, Telegram (repost, untitled post, link-less post), Threads, a pagination copy, a prompt-injection post. Checked: counters per stage, decision per opportunity, rejected records reported, policy `search_only` with no external actions, injection changes neither the profile, permissions nor the blocker decision, evidence validation, policy gate, CLI exit codes, determinism.
 
 ## Expectations changed on purpose
@@ -70,3 +74,4 @@ No dependencies, no network. Fixed clock in tests: `2026-12-10T12:00:00Z`.
 | v2.0 It-6 | + pipeline integration | 160/160 |
 | v2.1 | + report generator, handoff schemas | 177/177 |
 | v2.2 | + run state, lock, recovery, scan windows, history, metrics, platform registry | 206/206 |
+| v2.3 | + ranking, feedback | 227/227 |

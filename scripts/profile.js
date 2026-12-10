@@ -25,7 +25,7 @@ export function normalizeProfile(input) {
     warnings.push(`legacy field "${legacy}" merged into "${target}"`);
     delete p[legacy];
   }
-  for (const f of ['keywords', 'role_aliases', 'geo_exclusions', 'user_blockers_tech', 'user_blockers_global', 'role_exclusions', 'employer_exclusions', 'work_permit_countries', 'cover_letter_title_exclusions']) {
+  for (const f of ['keywords', 'role_aliases', 'geo_exclusions', 'user_blockers_tech', 'user_blockers_global', 'role_exclusions', 'employer_exclusions', 'work_permit_countries', 'cover_letter_title_exclusions', 'skills']) {
     if (p[f] != null) p[f] = asList(p[f]);
   }
   if (typeof p.geo_inclusions === 'string') p.geo_inclusions = /^(any|любые?|все)$/i.test(p.geo_inclusions.trim()) ? [] : asList(p.geo_inclusions);

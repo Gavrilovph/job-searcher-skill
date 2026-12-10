@@ -63,6 +63,7 @@ node $P enrich <run_dir>                              # round-robin queue → en
 node $P report <run_dir> --report=job-searcher-data/reports/YYYY-MM-DD.md
 node $P finish <run_dir>                              # sources.json, history, journal, lock release
 node $P metrics job-searcher-data [--days=7]
+node $P feedback job-searcher-data add|list|undo …    # user feedback (SKILL.md «Feedback on vacancies»)
 ```
 
 - Optional `--now=ISO` fixes the clock (tests, re-evaluation).
@@ -99,7 +100,7 @@ Cross-run storage in `job-searcher-data/` (written only by `finish`):
 | `sources.json` | `schemas/sources.schema.json`: per source / query last attempt, last successful scan, watermark, cursor, search fingerprint; link-check cache |
 | `vacancies.jsonl` | one line per opportunity per run: identity, decision, reasons, freshness |
 | `applications.jsonl` | drafts from `apply_results.json` (`sent: false`) |
-| `feedback.jsonl` | user feedback (v2.3) |
+| `feedback.jsonl` | `schemas/feedback.schema.json`: append-only user feedback with undo; read by `dedup` (dismissed / applied, same / different) and `evaluate` (ranking examples) |
 | `run-journal.md` | generated from `state.json` + ledger + metrics (`references/run-journal.md`) |
 
 JSONL lines that fail to parse are reported by `status`/`metrics`, never silently skipped.
@@ -185,7 +186,7 @@ Write `raw_vacancies.json` and `sources_ledger.json`; Phase B uses `pipeline.js 
 `node …/scripts/pipeline.js normalize <run_dir>` then `dedup`. Records in `rejected[]` go to the run journal with their error.
 
 **Step 2a — Agent 2 (Evidence, optional)**  
-Load: `references/filters.md`. Read `opportunities.json`; for unclear blocker positions write `semantic_evidence.json`.
+Load: `references/filters.md`. Read `opportunities.json`; for unclear blocker positions write `semantic_evidence.json`. For non-blocked opportunities with a description, add `skill` evidence (required / nice-to-have skills, verbatim quotes) — it feeds ranking (`references/filters.md` «Ranking»).
 
 **Step 2b — CLI evaluate**  
 `node …/scripts/pipeline.js evaluate <run_dir>`. Exit ≠ 0 → stop and report the stderr message.

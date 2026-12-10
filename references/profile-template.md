@@ -44,6 +44,11 @@ salary_gross:                      # yes = floor is before tax, no = after; empt
 fx_rates:                          # optional, entered/confirmed by the user: {date, source, base: RUB, rates: {USD: 90.5}}; without it other currencies go to review
 cover_letter_title_exclusions: []
 
+## Ranking (references/filters.md «Ranking»)
+skills: []                         # skills the user confirmed (not guessed from the resume)
+rank_weights:                      # optional {role, mandatory_skills, experience, geo_format, salary, desirable_skills}; default 25/30/15/15/10/5
+rank_min_completeness:             # optional, default 0.6
+
 ## Resume
 resume_url:                        # link; inserted into letter / message drafts (never sent by the skill)
 resume_hash:

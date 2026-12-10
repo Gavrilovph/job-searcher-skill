@@ -10,7 +10,13 @@ const res = (criterion, result, reason_code, extra = {}) => ({ criterion, result
 
 // ---------- helpers ----------
 
-const docsOf = o => (o.snapshots?.length ? o.snapshots : [o]).map(s => ({ id: s.id, title: norm(s.title), description: s.description == null ? null : norm(s.description), evidence: s.semantic_evidence || [] }));
+export const docsOf = o => (o.snapshots?.length ? o.snapshots : [o]).map(s => ({ id: s.id, title: norm(s.title), description: s.description == null ? null : norm(s.description), evidence: s.semantic_evidence || [] }));
+
+const flat = s => norm(s).toLowerCase().replace(/\s+/g, ' ');
+export const quoteVerified = (d, e) => {
+  const q = flat(e.quote).replace(/^…|…$/g, '');
+  return q.length > 0 && flat(`${d.title}\n${d.description || ''}`).includes(q);
+};
 
 function findTerm(docs, term, { titles = true, descriptions = true } = {}) {
   const hits = [];
@@ -27,11 +33,9 @@ function findTerm(docs, term, { titles = true, descriptions = true } = {}) {
 function verifiedEvidence(docs, criterion, term) {
   const out = [];
   for (const d of docs) {
-    const hay = norm(`${d.title}\n${d.description || ''}`).toLowerCase().replace(/\s+/g, ' ');
     for (const e of d.evidence) {
       if (e.criterion !== criterion || norm(e.term).toLowerCase() !== norm(term).toLowerCase()) continue;
-      const q = norm(e.quote).toLowerCase().replace(/\s+/g, ' ').replace(/^…|…$/g, '');
-      out.push({ ...e, source_id: d.id, verified: q.length > 0 && hay.includes(q) });
+      out.push({ ...e, source_id: d.id, verified: quoteVerified(d, e) });
     }
   }
   return out;

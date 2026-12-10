@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Offline pipeline over JSON files. No network, no external actions.
-// Data-dir commands: init | status | metrics <data_dir>
+// Data-dir commands: init | status | metrics <data_dir>; feedback <data_dir> add|undo|list
 // Run-dir commands:  plan | normalize | dedup | evaluate | all | enrich | report | finish <run_dir>
 // Options: --now=ISO --report=path.md --days=N
 import { existsSync, readFileSync, appendFileSync } from 'node:fs';
@@ -18,6 +18,8 @@ import { createRun, recover, hasState, loadState, updateState, startPhase, finis
 import { loadSources, saveSources, scanPlan, applyLedger, recordLinks, enrichmentQueue } from './sources.js';
 import { runMetrics, aggregateMetrics, journalEntry } from './metrics.js';
 import { setting } from './config.js';
+import { loadFeedback, addFeedback, activeFeedback, feedbackEffects } from './feedback.js';
+import { rankResult } from './rank.js';
 
 export const FILES = Object.freeze({
   profile: 'profile.snapshot.json',
@@ -70,7 +72,8 @@ export function stepNormalize(dir, { now, policy }) {
 export function stepDedup(dir, { now, policy, profile }) {
   const { vacancies } = readJson(dir, FILES.normalized);
   vacancies.forEach(v => assertValid('vacancy', v));
-  const { opportunities, stats } = dedupVacancies(vacancies, historyFromProfile(profile));
+  const fb = feedbackEffects(loadFeedback(dataDirOf(dir)));
+  const { opportunities, stats } = dedupVacancies(vacancies, [...historyFromProfile(profile), ...fb.history], fb.links);
   writeJson(dir, FILES.opportunities, { schema_version: 1, generated_at: now.toISOString(), policy, stats, opportunities });
   return stats;
 }
@@ -90,9 +93,11 @@ export function stepEvaluate(dir, { now, policy, profile }) {
   const evidenceErrors = Object.values(evidence).flat().flatMap(e => validate(loadSchema('vacancy').$defs.evidence, e, loadSchema('vacancy')));
   if (evidenceErrors.length) throw new Error(`${FILES.evidence}: ${evidenceErrors.map(e => `${e.path} ${e.message}`).join('; ')}`);
 
+  const { examples } = feedbackEffects(loadFeedback(dataDirOf(dir)));
   const results = opportunities.map(o => {
     const opp = attachEvidence(o, evidence);
-    return { ...opp, evaluation: evaluate(opp, profile, now) };
+    const r = { ...opp, evaluation: evaluate(opp, profile, now) };
+    return { ...r, ranking: rankResult(r, profile, examples) };
   });
   const decisions = results.map(r => r.evaluation);
   const summary = {
@@ -100,6 +105,7 @@ export function stepEvaluate(dir, { now, policy, profile }) {
     pass: 0, needs_review: 0, block: 0, ...countBy(decisions.map(d => d.decision)),
     blocked_reasons: countBy(decisions.filter(d => d.blocked_reason).map(d => d.blocked_reason)),
     review_reasons: countBy(decisions.flatMap(d => d.review_reasons)),
+    readiness: countBy(results.filter(r => r.ranking).map(r => r.ranking.readiness)),
   };
   writeJson(dir, FILES.filtered, { schema_version: 1, generated_at: now.toISOString(), policy, summary, results });
   return summary;
@@ -208,28 +214,43 @@ export function runPipeline(command, dir, { now = new Date(), permissions, repor
 
 // ---------- data-dir commands ----------
 
-export function runDataCommand(command, dataDir, { now = new Date(), permissions, days, timeZone } = {}) {
+// feedback: action add (fields: type, opportunity_id, other_id, company, title, url, note) | undo (ref) | list.
+function feedbackCommand(dataDir, action, fields, now) {
+  if (action === 'add') return { added: addFeedback(dataDir, fields, now) };
+  if (action === 'undo') return { added: addFeedback(dataDir, { type: 'undo', ref: fields.ref }, now) };
+  if (action === 'list') {
+    const records = loadFeedback(dataDir);
+    const { proposals } = feedbackEffects(records);
+    return { active: activeFeedback(records), undone: records.filter(r => r.type === 'undo').map(r => r.ref), proposals };
+  }
+  throw new Error(`unknown feedback action "${action}" (expected add | undo | list)`);
+}
+
+export function runDataCommand(command, dataDir, { now = new Date(), permissions, days, timeZone, action, fields = {} } = {}) {
   const policy = policyOf(permissions);
   if (command === 'init') return { command, policy, ...createRun(dataDir, { now, timeZone }) };
   if (command === 'status') return { command, policy, ...recover(dataDir) };
   if (command === 'metrics') return { command, ...aggregateMetrics(dataDir, { now, days: days ?? setting({}, 'metrics_window_days') }) };
+  if (command === 'feedback') return { command, action, ...feedbackCommand(dataDir, action, fields, now) };
   throw new Error(`unknown command "${command}"`);
 }
 
-const DATA_COMMANDS = new Set(['init', 'status', 'metrics']);
-const EXIT = { PolicyError: 3, LockError: 4 };
+const DATA_COMMANDS = new Set(['init', 'status', 'metrics', 'feedback']);
+const FEEDBACK_ARGS = { type: 'type', opportunity: 'opportunity_id', other: 'other_id', company: 'company', title: 'title', url: 'url', note: 'note', id: 'ref' };
+const EXIT = { PolicyError: 3, LockError: 4, FeedbackError: 2 };
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [command, dir, ...rest] = process.argv.slice(2);
   const arg = name => rest.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
   if (!command || !dir) {
-    console.error('usage: node scripts/pipeline.js <init|status|metrics> <data_dir> | <plan|normalize|dedup|evaluate|all|enrich|report|finish> <run_dir> [--now=ISO] [--report=path.md] [--days=N] [--tz=IANA]');
+    console.error('usage: node scripts/pipeline.js <init|status|metrics> <data_dir> | feedback <data_dir> <add|undo|list> [--type= --opportunity= --other= --company= --title= --url= --note= --id=] | <plan|normalize|dedup|evaluate|all|enrich|report|finish> <run_dir> [--now=ISO] [--report=path.md] [--days=N] [--tz=IANA]');
     process.exit(1);
   }
   try {
     const now = arg('now') ? new Date(arg('now')) : new Date();
+    const fields = Object.fromEntries(Object.entries(FEEDBACK_ARGS).map(([a, f]) => [f, arg(a)]).filter(([, v]) => v));
     const out = DATA_COMMANDS.has(command)
-      ? runDataCommand(command, resolve(dir), { now, days: arg('days') && Number(arg('days')), timeZone: arg('tz') })
+      ? runDataCommand(command, resolve(dir), { now, days: arg('days') && Number(arg('days')), timeZone: arg('tz'), action: rest[0], fields })
       : runPipeline(command, resolve(dir), { now, reportPath: arg('report') && resolve(arg('report')) });
     console.log(JSON.stringify(out, null, 2));
   } catch (e) {

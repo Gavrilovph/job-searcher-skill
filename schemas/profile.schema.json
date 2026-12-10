@@ -37,6 +37,18 @@
     "salary_gross": { "type": ["boolean", "null"] },
     "fx_rates": { "type": ["object", "null"] },
     "cover_letter_title_exclusions": { "type": "array", "items": { "type": "string" } },
+    "skills": { "type": "array", "items": { "type": "string" }, "description": "skills the user confirmed; ranking never infers skills" },
+    "rank_weights": {
+      "type": ["object", "null"],
+      "required": ["role", "mandatory_skills", "experience", "geo_format", "salary", "desirable_skills"],
+      "additionalProperties": false,
+      "properties": {
+        "role": { "type": "number", "minimum": 0 }, "mandatory_skills": { "type": "number", "minimum": 0 },
+        "experience": { "type": "number", "minimum": 0 }, "geo_format": { "type": "number", "minimum": 0 },
+        "salary": { "type": "number", "minimum": 0 }, "desirable_skills": { "type": "number", "minimum": 0 }
+      }
+    },
+    "rank_min_completeness": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
     "history": { "type": "array", "items": { "type": "object" } },
     "user_states": { "type": "object" }
   }

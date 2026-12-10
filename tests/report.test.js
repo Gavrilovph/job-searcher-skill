@@ -30,6 +30,17 @@ test('locked 7 sections in order, Stage 1 sends = 0', () => {
   assert.match(markdown, /^0 авто-откликов, 0 TG-сообщений, 3 вакансии требуют ручного отклика$/m);
 });
 
+test('manual list order: pass before review, then ready before needs_info, then higher fit', () => {
+  const { inputs } = evaluated();
+  const passes = inputs.filtered.results.filter(r => r.evaluation.decision === 'pass');
+  assert.equal(passes.length, 2);
+  passes[0].ranking = { ...passes[0].ranking, readiness: 'needs_info', fit_score: 99 };
+  passes[1].ranking = { ...passes[1].ranking, readiness: 'ready', fit_score: 60 };
+  const ids = buildReportModel(inputs).manual.map(r => r.opportunity_id);
+  assert.deepEqual(ids.slice(0, 2), [passes[1].opportunity_id, passes[0].opportunity_id]);
+  assert.equal(inputs.filtered.results.find(r => r.opportunity_id === ids[2]).evaluation.decision, 'needs_review');
+});
+
 test('every opportunity is accounted for exactly once', () => {
   const { stats } = generateReport(evaluated().inputs);
   assert.equal(stats.manual + stats.new_platform_results + stats.blocked_shown + stats.blocked_hidden, 8);

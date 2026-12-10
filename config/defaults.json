@@ -16,6 +16,9 @@
   "link_check_ttl_hours": 24,
   "lock_stale_hours": 6,
   "metrics_window_days": 7,
+  "rank_weights": { "role": 25, "mandatory_skills": 30, "experience": 15, "geo_format": 15, "salary": 10, "desirable_skills": 5 },
+  "rank_min_completeness": 0.6,
+  "rank_feedback_points": 5,
   "show_no_salary": true,
   "timezone": "UTC"
 }

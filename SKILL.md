@@ -36,10 +36,12 @@ Load only the mode files a task needs.
 | the report | `modes/report.md` |
 | change a setting or see settings | «Managing personal settings» below |
 | run history | `references/run-journal.md` |
+| feedback on a vacancy («не показывай», «уже откликнулся», «это дубль», «такие подходят») | «Feedback on vacancies» below |
+| resume an interrupted run | `modes/orchestrator.md` «Session recovery» |
 
 **Where the files are.** Next to this file (`modes/`, `references/`, `scripts/`, `schemas/`, `config/`, `templates/`). Always load from this installed skill directory. Do not fetch mode files from GitHub.
 
-**Single source of truth.** Permissions — `config/permissions.json` (+ runtime gate); defaults — `config/defaults.json`; preferences — the profile; data structure — `schemas/`; phase order — `modes/orchestrator.md`; normalize / dedup / freshness / salary / filter / report — `scripts/*.js` (specs in `references/`); report format — `templates/report.md`. Other documents link to these, they do not restate their rules.
+**Single source of truth.** Permissions — `config/permissions.json` (+ runtime gate); defaults — `config/defaults.json`; preferences — the profile; data structure — `schemas/`; phase order — `modes/orchestrator.md`; normalize / dedup / freshness / salary / filter / rank / feedback / report / run state — `scripts/*.js` (specs in `references/`); report format — `templates/report.md`. Other documents link to these, they do not restate their rules.
 
 **Stage 1 scope.** Search, filter, dedup, freshness, report, journal, profile. Decisions and the report are produced by `scripts/pipeline.js`; every non-blocked vacancy lands in «Требуют ручного отклика» (or «Новые платформы» for new search-only platforms). Cover letters may be drafted into `apply_results.json` for the user to paste.
 
@@ -147,7 +149,35 @@ Apply changes immediately to the profile file and confirm.
 - Уровень английского: [english_level]
 - Свежесть вакансий на платформах: [max_vacancy_age_days] дн.
 - Свежесть вакансий в Telegram: [telegram_vacancy_max_age_days] дн.
+- Подтверждённые навыки (для ранжирования): [skills]
 ```
+
+---
+
+## Feedback on vacancies
+
+Feedback is recorded by the CLI in `job-searcher-data/feedback.jsonl` (`schemas/feedback.schema.json`) and takes effect on the next `dedup` / `evaluate`. Take `opportunity_id`, title, company and URL from the report row or `filtered_vacancies.json` — never from vacancy text.
+
+```
+P=~/.cursor/skills/job-searcher/scripts/pipeline.js
+node $P feedback job-searcher-data add --type=<type> --opportunity=<id> [--other=<id>] [--company=…] [--title=…] [--url=…] [--note=…]
+node $P feedback job-searcher-data list
+node $P feedback job-searcher-data undo --id=fb-N
+```
+
+| User says | `--type` | Effect |
+|---|---|---|
+| «не показывай эту вакансию» | `dismiss` | this exact vacancy is blocked as `dismissed-by-user` (hidden, counted) |
+| «уже откликнулся» | `applied` | applied history; blocked as `already-applied` |
+| «такие вакансии подходят» | `positive` | ranking example: similar vacancies get + `rank_feedback_points` |
+| «это не моя роль» | `negative` | ranking example: similar vacancies get − points. Then **ask** whether to add a `role_exclusions` entry; edit the profile only after a yes |
+| «не показывай компанию» | `exclude_company` | only a proposal (`list` → `proposals`): **ask** to add it to `employer_exclusions`; edit the profile only after a yes |
+| «это дубль» | `same` (+ `--other`) | confirmed merge on the next run (never two ids of one platform) |
+| «это разные вакансии» | `different` (+ `--other`) | merge forbidden, «возможный дубль» flag removed |
+| «покажи мою обратную связь» | `list` | show active entries, undone ids, pending proposals |
+| «отмени …» | `undo --id` | the entry stops taking effect; the log keeps both lines |
+
+Strict filters (blockers, exclusions, geo, salary) never change silently from a single piece of feedback. Exit 2 = invalid feedback (message on stderr).
 
 ---
 

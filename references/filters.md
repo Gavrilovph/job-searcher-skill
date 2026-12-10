@@ -72,6 +72,33 @@ Per occurrence: the sentence's optional markers («будет плюсом», «
 
 Phrases: «удалённо по/из России/РФ», «на территории РФ/России», «работа в РФ», «только в/из/по РФ/России», «резидентов РФ», «только для граждан РФ», «РФ/РБ», «Удалёнка · Россия». A match preceded by «не», «не только», «кроме», «not only» is ignored.
 
+## Ranking (after the hard filters)
+
+**Implementation:** `scripts/rank.js` → `rankResult(result, profile, examples)`; written by `evaluate` into `filtered_vacancies.json` → `results[].ranking` (`null` for blocked). Tests: `tests/rank.test.js`.
+
+```
+{ fit_score: 0..100 | null, completeness: 0..1, readiness: ready | needs_info | needs_review,
+  unknown[], factors[{ factor, weight, score: 0..1 | null, basis }], feedback{ positive, negative, adjustment } }
+```
+
+| Factor | Default weight | Score from |
+|---|---|---|
+| role | 25 | role criterion: match 1, role only in text 0.5 |
+| mandatory_skills | 30 | verified `skill` evidence `required` ∩ profile `skills` |
+| experience | 15 | stated requirement ≤ profile → 1, above → profile / required; not stated → unknown |
+| geo_format | 15 | mean of known geo / work_format criteria |
+| salary | 10 | meets floor 1, overlapping / open range 0.5; no salary or not comparable → unknown |
+| desirable_skills | 5 | verified `skill` evidence `optional` ∩ profile `skills` |
+
+- **Unknown is not a misfit.** `fit_score` is computed over known factors only; `completeness` = known weight / total weight.
+- **Readiness:** `needs_review` decision → `needs_review`; `pass` with `completeness ≥ rank_min_completeness` (0.6) → `ready`; otherwise `needs_info`. A high score never makes an incomplete vacancy ready.
+- Weights (`rank_weights`), threshold and `rank_feedback_points` (5) are in `config/defaults.json`, overridable in the profile.
+- Skills are compared only with `skills` the user confirmed; no experience is inferred from the resume or the vacancy.
+- Feedback examples (`positive` / `negative`) shift the score of similar vacancies (same id, or title overlap ≥ 0.5 with the same company / ≥ 0.7 otherwise).
+- The score orders rows inside the locked report sections; it is not a hiring probability and is not shown as one.
+
+**Skill evidence (Agent 2, optional):** `{criterion: "skill", term: "SQL", classification: "required" | "optional", quote: "<verbatim>"}` for each skill named in requirements / nice-to-have. Without it the skill factors stay unknown.
+
 ## Agent 2 (Filter) — exit checklist
 
 - [ ] Every opportunity from Agent 1.5 was passed to `evaluate()`; none skipped or sampled.

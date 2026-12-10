@@ -124,7 +124,7 @@ export function normalizeHistoryEntry(h) {
     else svid = String(h.id);
   }
   const entry = { source_id, source_vacancy_id: svid, url: h.url || null, company: h.company || null, title: h.title || null, state: h.state || 'seen', at: h.at || null };
-  const keys = [];
+  const keys = [...(h.identity_keys || [])];
   if (source_id && svid) keys.push(`src:${source_id}:${svid}`);
   const hh = HH_VACANCY_URL.exec(normUrl(entry.url));
   if (hh) keys.push(`src:hh:${hh[1]}`);
@@ -151,8 +151,9 @@ class UnionFind {
 }
 
 // vacancies: normalized vacancies (scripts/normalize.js). history: raw history entries (see historyFromProfile).
+// links: user feedback { same: [[keyA, keyB]], different: [[keyA, keyB]] } — confirmed merge / merge prohibition.
 // Returns one opportunity per proven identity. No record is ever dropped: every input is in some opportunity's snapshots.
-export function dedupVacancies(vacancies, history = []) {
+export function dedupVacancies(vacancies, history = [], links = { same: [], different: [] }) {
   // The same record fetched twice (pagination overlap) collapses; differing copies stay as extra snapshots.
   const copies = new Map();
   for (const v of vacancies) {
@@ -172,22 +173,33 @@ export function dedupVacancies(vacancies, history = []) {
   // Telegram / Threads post ids are excluded: several posts may repost one vacancy.
   const platformIds = keys => new Set(srcKeys(keys).filter(k => !['telegram', 'threads'].includes(sourceOfKey(k))));
   const groupIds = new Map(records.map(r => [r.id, platformIds(keysOf.get(r.id))]));
+  const groupKeys = new Map(records.map(r => [r.id, new Set(keysOf.get(r.id))]));
   const blocked = [];
+  const separated = (ka, kb) => links.different.some(([x, y]) => (ka.has(x) && kb.has(y)) || (ka.has(y) && kb.has(x)));
+  const join = (a, b, key) => {
+    const ra = uf.find(a), rb = uf.find(b);
+    if (ra === rb) return true;
+    const sa = groupIds.get(ra), sb = groupIds.get(rb);
+    const clash = [...sa].some(x => [...sb].some(y => x !== y && sourceOfKey(x) === sourceOfKey(y)));
+    if (clash || separated(groupKeys.get(ra), groupKeys.get(rb))) { blocked.push({ key, a, b, reason: clash ? 'platform-id-clash' : 'user-different' }); return false; }
+    const ka = groupKeys.get(ra), kb = groupKeys.get(rb);
+    uf.union(ra, rb);
+    groupIds.set(uf.find(ra), new Set([...sa, ...sb]));
+    groupKeys.set(uf.find(ra), new Set([...ka, ...kb]));
+    return true;
+  };
 
   // Edges processed in key order: the result does not depend on input order.
   const owners = new Map();
   for (const r of records) for (const k of keysOf.get(r.id)) { if (!owners.has(k)) owners.set(k, []); owners.get(k).push(r.id); }
   for (const k of [...owners.keys()].sort()) {
     const ids = owners.get(k);
-    for (let i = 1; i < ids.length; i++) {
-      const ra = uf.find(ids[0]), rb = uf.find(ids[i]);
-      if (ra === rb) continue;
-      const sa = groupIds.get(ra), sb = groupIds.get(rb);
-      const clash = [...sa].some(x => [...sb].some(y => x !== y && sourceOfKey(x) === sourceOfKey(y)));
-      if (clash) { blocked.push({ key: k, a: ids[0], b: ids[i] }); continue; }
-      uf.union(ra, rb);
-      groupIds.set(uf.find(ra), new Set([...sa, ...sb]));
-    }
+    for (let i = 1; i < ids.length; i++) join(ids[0], ids[i], k);
+  }
+  const userLinked = new Set();
+  for (const [x, y] of links.same) {
+    const a = owners.get(x)?.[0], b = owners.get(y)?.[0];
+    if (a && b && join(a, b, `user:${x}|${y}`)) { userLinked.add(a); userLinked.add(b); }
   }
 
   const groups = new Map();
@@ -213,7 +225,7 @@ export function dedupVacancies(vacancies, history = []) {
       published_at_earliest: pubs[0] || null,
       source_posted_at_latest: reposts.at(-1) || null,
       conflicts: conflictsOf(members),
-      dedup_confidence: members.length > 1 ? 'confirmed' : null,
+      dedup_confidence: members.length > 1 ? (members.some(m => userLinked.has(m.id)) ? 'user_confirmed' : 'confirmed') : null,
       possible_duplicates: [],
       seen_before: matched.length > 0,
       seen_before_keys: matched.flatMap(h => h.keys.filter(k => keys.includes(k))),
@@ -223,10 +235,11 @@ export function dedupVacancies(vacancies, history = []) {
   }).sort((a, b) => (a.opportunity_id < b.opportunity_id ? -1 : 1));
 
   // Possible duplicates between opportunities: flagged on both, never merged.
-  let possiblePairs = 0;
+  let possiblePairs = 0, userSeparated = 0;
   for (let i = 0; i < opportunities.length; i++) {
     for (let j = i + 1; j < opportunities.length; j++) {
       const a = opportunities[i], b = opportunities[j];
+      if (separated(new Set(a.identity_keys), new Set(b.identity_keys))) { userSeparated++; continue; }
       const s = similarity(a, b);
       if (s.score >= 50 && s.contradictions.length === 0) {
         possiblePairs++;
@@ -252,6 +265,7 @@ export function dedupVacancies(vacancies, history = []) {
       opportunities: opportunities.length,
       merged_records: records.length - opportunities.length,
       possible_duplicate_pairs: possiblePairs,
+      user_separated_pairs: userSeparated,
       blocked_merges: blocked,
       seen_before: opportunities.filter(o => o.seen_before).length,
     },
