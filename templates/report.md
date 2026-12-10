@@ -16,6 +16,9 @@
 ## Требуют ручного отклика [{{manual_count}}]
 {{manual}}
 
+## Черновики писем [{{letters_count}}]
+{{letters}}
+
 ## Заблокированы / Plus [{{blocked_count}}]
 {{blocked}}
 

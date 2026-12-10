@@ -154,7 +154,7 @@ test('finish: history files, metrics and run status', () => {
   assert.equal(records.filter(x => x.type === 'observation').length, 10);
   assert.equal(records.filter(x => x.type === 'decision').length, 8);
   const apps = readJsonl(join(r.dataDir, STORE.applications)).records;
-  assert.deepEqual(apps.map(a => [a.type, a.sent]), [['draft', false]]);
+  assert.deepEqual(apps.map(a => [a.type, a.sent]), [['draft', false], ['draft', false]]);
   const m = loadState(r.runDir).metrics;
   assert.deepEqual([m.raw, m.rejected, m.opportunities, m.pass, m.needs_review, m.block, m.sent], [11, 1, 8, 2, 1, 5, 0]);
   assert.equal(m.sources.hh.opportunities, 5);

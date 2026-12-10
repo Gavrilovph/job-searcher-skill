@@ -43,7 +43,7 @@ Load only the mode files a task needs.
 
 **Single source of truth.** Permissions — `config/permissions.json` (+ runtime gate); defaults — `config/defaults.json`; preferences — the profile; data structure — `schemas/`; phase order — `modes/orchestrator.md`; normalize / dedup / freshness / salary / filter / rank / feedback / report / run state — `scripts/*.js` (specs in `references/`); report format — `templates/report.md`. Other documents link to these, they do not restate their rules.
 
-**Stage 1 scope.** Search, filter, dedup, freshness, report, journal, profile. Decisions and the report are produced by `scripts/pipeline.js`; every non-blocked vacancy lands in «Требуют ручного отклика» (or «Новые платформы» for new search-only platforms). Cover letters may be drafted into `apply_results.json` for the user to paste.
+**Stage 1 scope.** Search, filter, dedup, freshness, report, journal, profile. Decisions and the report are produced by `scripts/pipeline.js`; every non-blocked vacancy lands in «Требуют ручного отклика» (or «Новые платформы» for new search-only platforms). Every `pass` gets a cover letter draft in `apply_results.json`; the report shows it in «Черновики писем» for the user to paste.
 
 **Never load `experimental/`.** It holds archived Stage 2 drafts that contradict this policy.
 

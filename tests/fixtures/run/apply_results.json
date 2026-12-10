@@ -7,5 +7,14 @@
     "applied_at": null,
     "cover_letter_draft": "Здравствуйте! ...",
     "notes": "Stage 1: drafts only"
+  },
+  {
+    "opportunity_id": "src:threads:C1abcXYZ",
+    "action": "manual_required",
+    "cover_letter_sent": false,
+    "tg_hr_message_sent": false,
+    "applied_at": null,
+    "cover_letter_draft": "Hello, team!\nI am a product analyst.",
+    "notes": "Stage 1: drafts only"
   }
 ]

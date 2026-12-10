@@ -28,7 +28,7 @@ Orchestrator (this file + SKILL.md universal rules)
     ├─► CLI — node scripts/pipeline.js evaluate <run_dir>
     │       Output → filtered_vacancies.json (decision per opportunity + summary)
     │
-    ├─► Agent 3 — DRAFTS      optional (references/cover-letter.md), nothing is sent
+    ├─► Agent 3 — DRAFTS      required for every pass (references/cover-letter.md), nothing is sent
     │       Output → apply_results.json (action: "manual_required", drafts only)
     │
     └─► CLI — node scripts/pipeline.js report <run_dir> --report=reports/YYYY-MM-DD.md
@@ -87,7 +87,7 @@ All files live in `runs/<run_id>/`. Schemas: `schemas/*.schema.json`.
 | `semantic_evidence.json` | Agent 2 (optional) | `{"<vacancy id>": [evidence]}`, evidence = `$defs.evidence` of the vacancy schema |
 | `filtered_vacancies.json` | CLI `evaluate` | `schemas/filtered.schema.json`: `{policy, summary, results[{...opportunity, evaluation}]}` — see `references/filters.md` |
 | `sources_ledger.json` | Agent 1 | `schemas/sources-ledger.schema.json`: per-source status + `manual_actions[]` |
-| `apply_results.json` | Agent 3 (optional) | `schemas/apply-results.schema.json`: drafts only, every send flag `false` |
+| `apply_results.json` | Agent 3 (required when there is a `pass`) | `schemas/apply-results.schema.json`: drafts only, every send flag `false` |
 | `report.md` | CLI `report` | `templates/report.md` (locked), copied to `--report` path |
 | `state.json` | CLI (every command) | `schemas/run-state.schema.json`: run status, phases, counts, errors, metrics |
 | `plan.json` | CLI `plan` | scan window per source and query (`first` / `incremental` / `full_rescan`, `since`, `watermark`, `cursor`) |
@@ -139,14 +139,14 @@ For opportunities where a blocker term is in an unclear position, Agent 2 may ad
 
 ### Stage 1 `apply_results[]`
 
-Optional. One entry per result with `evaluation.decision` = `pass` or `needs_review` that has a draft:
+Required for every result with `evaluation.decision` = `pass` (non-empty `cover_letter_draft`; `pipeline.js report` exits 2 otherwise). Drafts for `needs_review` are optional. One entry per drafted result:
 
 ```json
 {
   "opportunity_id": "src:<source_id>:<source_vacancy_id>",
   "action": "manual_required",
   "cover_letter_sent": false,
-  "cover_letter_draft": "optional draft text for the user",
+  "cover_letter_draft": "draft text for the user",
   "applied_at": null,
   "tg_hr_message_sent": false,
   "notes": "Stage 1: auto-apply deferred"
@@ -191,8 +191,8 @@ Load: `references/filters.md`. Read `opportunities.json`; for unclear blocker po
 **Step 2b — CLI evaluate**  
 `node …/scripts/pipeline.js evaluate <run_dir>`. Exit ≠ 0 → stop and report the stderr message.
 
-**Step 3 — Agent 3 (Drafts, optional)**  
-Load: `references/cover-letter.md`. Write `apply_results.json` with drafts for chosen `pass` / `needs_review` opportunities (no send).
+**Step 3 — Agent 3 (Drafts, required)**  
+Load: `references/cover-letter.md`. Write `apply_results.json` with a draft for **every** `pass` opportunity, optionally for chosen `needs_review` ones (no send). The report fails if a `pass` has no draft. The texts appear in the report section «Черновики писем».
 
 **Step 4 — Report**  
 Load: `modes/report.md`. Verify links, re-run `pipeline.js all` if raw records changed, then `pipeline.js report <run_dir> --report=job-searcher-data/reports/YYYY-MM-DD.md`.
@@ -207,7 +207,7 @@ Load: `modes/report.md`. Verify links, re-run `pipeline.js all` if raw records c
 - [ ] `profile.snapshot.json` written and accepted by the CLI (exit 0)
 - [ ] Agent 1 wrote `raw_vacancies.json` (may be `[]`)
 - [ ] CLI `normalize`, `dedup`, `evaluate` ran on the full raw list; summary JSON saved to the journal
-- [ ] `apply_results.json`, if written, holds drafts only (validated by the CLI)
+- [ ] `apply_results.json` has a draft for every `pass` and holds drafts only (validated by the CLI)
 - [ ] `pipeline.js report` exited 0 (self-check passed)
 - [ ] `pipeline.js finish` exited 0 (journal, history, `sources.json` written; lock released)
 - [ ] No silent source skips — failures logged with confirmed reasons
