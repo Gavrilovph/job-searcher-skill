@@ -39,7 +39,7 @@ Warnings (work permit, English, unknown salary period, possible duplicate…) ar
 
 **Invitations.** If the read-only negotiations check saw invitations, add each one not older than `pending_item_max_age_days` (default 60) to `manual_actions[]` with its link, newest first.
 
-**Run journal.** After the report, append the run row (`references/run-journal.md`) with the CLI summary JSON.
+**Run journal.** After the report run `pipeline.js finish <run_dir>`: it writes the journal entry (`references/run-journal.md`), history and `sources.json`.
 
 ---
 

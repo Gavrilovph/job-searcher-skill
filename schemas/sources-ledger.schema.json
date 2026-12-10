@@ -18,7 +18,22 @@
           "reason": { "type": ["string", "null"] },
           "found": { "type": ["integer", "null"], "minimum": 0 },
           "new_platform": { "type": "boolean" },
-          "added_to_profile": { "type": ["boolean", "null"] }
+          "added_to_profile": { "type": ["boolean", "null"] },
+          "pages": { "type": ["integer", "null"], "minimum": 0 },
+          "queries": {
+            "type": "array",
+            "description": "Per-query / per-channel result. watermark = newest item seen (date or message id); cursor = where a partial scan stopped.",
+            "items": {
+              "type": "object",
+              "required": ["key", "status"],
+              "properties": {
+                "key": { "type": "string", "minLength": 1 },
+                "status": { "enum": ["checked", "partial", "unavailable", "unsupported", "not_checked"] },
+                "watermark": { "type": ["string", "number", "null"] },
+                "cursor": { "type": ["string", "number", "null"] }
+              }
+            }
+          }
         }
       }
     },

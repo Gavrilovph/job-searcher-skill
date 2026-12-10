@@ -4,6 +4,8 @@
 
 Order of the whole run: Step 0 journal + source ledger → 0a salary threshold → 1 resume → **Phase A: breadth sweep of EVERY mandatory source** (2a known platforms, 2b Telegram, 2c new platforms and channels, 4 LinkedIn) → **CLI prefilter** (`pipeline.js all` on list-level data) → **Phase B: enrichment** (full descriptions only for opportunities the prefilter did not block) → **CLI evaluate** → optional drafts with `references/cover-letter.md` (nothing is sent) → **CLI report** (`modes/report.md`) → final journal entry.
 
+**Scan windows.** Do not decide yourself how far back to read. `pipeline.js plan <run_dir>` writes `plan.json` from `job-searcher-data/sources.json`: per source `mode` (`first` = `first_run_days`; `incremental` = since the last successful scan minus `daily_overlap_days` / `threads_overlap_days`; `full_rescan` every `full_rescan_interval_days` or after search criteria changed) and per query / channel the last `watermark` (date or Telegram message id) and the `cursor` where a partial scan stopped. Report per-query results back in `sources_ledger.json` → `queries[]` (`key`, `status`, newest `watermark`, `cursor` if stopped). Watermarks advance in `finish` only for fully checked scans.
+
 **Responsibilities.** This agent (Agent 1) collects list data, enriches descriptions and owns `sources_ledger.json`. Decisions (`pass / needs_review / block`), dedup and history are made only by `scripts/pipeline.js` (`modes/orchestrator.md`). Never drop, hide or pre-judge a found record yourself.
 
 ### Why this order (root cause of the skipped sources, 2026-11-11)
@@ -14,7 +16,7 @@ In the run of 2026-11-11 only hh.ru was searched. The previous instructions said
 
 **Mandatory sources** = **Threads** (`modes/threads.md`) **plus** every platform in the profile's platform list (including search-only ones) **plus** every channel in the profile's Telegram channel list **plus** discovery of new platforms and channels (Steps 2c, 2b) on its cadence. The user's selection is the source of truth: platforms from `references/platforms.md` that the profile does not list are not searched — suggest them once in «Что сделать вручную»; anything in `platform_exclusions` is never searched or suggested.
 
-**Source ledger.** At Step 0 write one ledger row per mandatory source into the run journal (`references/run-journal.md`) and into `runs/<run_id>/sources_ledger.json` (`schemas/sources-ledger.schema.json`), status «не начат». Update the row right after the source is processed (not at the end of the run). Allowed final statuses — exactly these (JSON value → report label):
+**Source ledger.** At Step 0 write one ledger row per mandatory source (the list = `plan.json`) into `runs/<run_id>/sources_ledger.json` (`schemas/sources-ledger.schema.json`), status «не начат». Update the row right after the source is processed (not at the end of the run). Allowed final statuses — exactly these (JSON value → report label):
 
 | Status | Meaning | Required in the row |
 |---|---|---|
@@ -32,7 +34,7 @@ In the run of 2026-11-11 only hh.ru was searched. The previous instructions said
 **Run order rules (mandatory):**
 1. **Phase A first.** Threads is swept first (the fastest source, `modes/threads.md`), then the platforms. Sweep every mandatory source before deep work on any of them. In Phase A read only list/search pages (titles, companies, links, dates, salary shown in the list) within the freshness threshold and the pagination rules of Step 2a; do **not** read descriptions and do **not** apply yet.
 2. **One source never blocks the others.** A source that returned many results or pages does not end the run and does not delay the next source. A source that is unreachable, asks for a login or shows a captcha gets its ledger row, and the run continues with the next source.
-3. **Safe prefilter, then round-robin enrichment in Phase B.** After Phase A write `raw_vacancies.json` with list-level data (`full_description: null`) and run `pipeline.js all`. A block decided without a description (title, experience, role, freshness, history, list salary) is final — do not open those pages. Open descriptions only for `pass` / `needs_review` opportunities, in rounds (`batch_size` from `config/defaults.json`, 20, per source, then the next source), so that a platform with hundreds of candidates cannot push out the others. Write `full_description` and `page_status` back into the same raw records, then run `pipeline.js all` again.
+3. **Safe prefilter, then round-robin enrichment in Phase B.** After Phase A write `raw_vacancies.json` with list-level data (`full_description: null`) and run `pipeline.js all`. A block decided without a description (title, experience, role, freshness, history, list salary) is final — do not open those pages. Run `pipeline.js enrich <run_dir>`: `enrichment_queue.json` lists, round by round, batches of `batch_size` (20) per source — descriptions to open (`needs: description`) and links to verify (`needs: link_check`); links verified within `link_check_ttl_hours` are already skipped (cache in `sources.json`). Work through the rounds in order so that a platform with hundreds of candidates cannot push out the others. Write `full_description`, `page_status`, `closed` and `verified_at` back into the same raw records, then run `pipeline.js all` again.
 4. **Use the pacing waits.** Waits required by «Pacing» below are working time: while waiting on one platform, process the next source or batch. Never run vacancy pages of the same platform in parallel.
 5. **No unfinished ledger.** Before the report every ledger row has one of the final statuses; «не начат» rows are processed first or become «не проверен» with a confirmed reason.
 6. **No assumption about limits.** Do not shorten the run because it «has been long»; continue until all ledger rows are final and all candidates are processed, or a confirmed reason stops a specific source.
@@ -60,11 +62,11 @@ The one-line summary of the report (`modes/report.md`) names the status of every
 
 **Step 0, first action — browser availability check (before the journal).** Check that Cursor browser tools (`cursor-ide-browser`) are available. Login-gated platforms need sessions inside that browser. If browser tools are missing, say so at the start of the report and in chat: «браузер Cursor недоступен — часть площадок будет не проверена». Continue with public pages via WebFetch/WebSearch and mark login-only platforms «не проверен — нет браузера» in the ledger. Do not pretend a platform was checked.
 
-Before anything else open the run journal (`job-searcher-data/run-journal.md`, see `references/run-journal.md`). **If missing, create it now and save `run_journal_url: job-searcher-data/run-journal.md` in the profile.** Note the start time, read `last_run_date` and `last_full_discovery_date`, and decide the discovery type for this run (Step 2b). Create the source ledger and write it with all rows «не начат». Update each ledger row right after its source is processed. If the journal cannot be written, keep entries in-session, state the error, and show statuses in the report summary.
+Read `plan.json` and `last_full_discovery_date`, and decide the discovery type for this run (Step 2b). Create the source ledger and write it with all rows «не начат». Update each ledger row right after its source is processed. The run journal is written later by `pipeline.js finish` — do not write it yourself.
 
 ### Step 0a: Salary threshold for this run
 
-If the profile has no `salary_floor`, ask the user ONCE at the very start of the run: «Минимальный порог зарплаты для этого поиска? (можно в рублях, долларах или евро, или «без порога»)». Use the answer for this run only; do not write it into the skill or the repository. If the user answers «без порога» or does not answer, run with no salary filter. If the profile has `salary_floor`, do not ask. The threshold may be given in any currency; compare using the conversion in the hh.ru salary check below, and treat equivalents in USD/EUR/RUB as the same threshold.
+If the profile has no `salary_floor`, ask the user ONCE at the very start of the run: «Минимальный порог зарплаты для этого поиска? (можно в рублях, долларах или евро, или «без порога»)». Use the answer for this run only; do not write it into the skill or the repository. If the user answers «без порога» or does not answer, run with no salary filter. If the profile has `salary_floor`, do not ask. The threshold is stored with `salary_currency` and `salary_period`; vacancies in another currency are compared only if the profile has `fx_rates` (`{date, source, base, rates}`, entered or confirmed by the user) — otherwise they go to review, never to a guessed conversion.
 
 ### Step 1: Resume check
 
@@ -155,9 +157,7 @@ const kws = profile.keywords.map(k => encodeURIComponent(k)).join('+OR+');
 const url = `https://hh.ru/search/vacancy?text=NAME%3A(${kws})&work_format=REMOTE`;
 ```
 
-**Salary check:** Only reject a vacancy for low salary if compensation is explicitly stated AND has a numeric value. Vacancies with no salary (`!c || (!c.from && !c.to)` or `c.noCompensation`) must NOT be rejected — pass them through (unless `show_no_salary: no` in profile). For currency conversion, support USD and EUR directly:
-`const usd = curr === 'USD' ? val : curr === 'EUR' ? val * 1.05 : val / (RATES[curr] || 90);`
-where `RATES = {RUR:90, RUB:90, KZT:500, BYN:3.2, BYR:3.2, UZS:12800}`
+**Salary:** do not judge salaries yourself. Copy what the page states into the raw record: `salary_min`, `salary_max` (as numbers; open bounds stay `null`), `salary_currency` as shown (`RUR` is fine), `salary_period` (hh `mode`: MONTH → `month`, YEAR → `year`, HOUR → `hour`, …) and `salary_gross` if stated. The CLI (`scripts/salary.js`) compares with the floor only in a comparable currency and period; there are no built-in exchange rates — conversion uses only `fx_rates` (with date and source) from the profile, otherwise the vacancy goes to review. Do not use a server-side salary filter that hides vacancies without a salary when `show_no_salary` is not `false`.
 
 **Previously applied check (read-only, optional):** Before starting the run, load the user's existing applications from `https://hh.ru/applicant/negotiations?filter=all`. Parse the response from DOM (not JSON), check the `data-initial-state` attribute:
 ```

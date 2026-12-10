@@ -10,15 +10,16 @@ Vacancies on Threads are mostly posts of aggregator accounts that repost vacanci
 |---|---|
 | `threads_queries` | search phrases built from `job_title` and `keywords` (all inflections: «системный аналитик», «системного аналитика», «system analyst», «вакансия системный аналитик»). Do not add words like «ищем»: they distort the results |
 | `threads_accounts` | aggregator / recruiter accounts whose posts are read in full each run |
-| `threads_last_checked_date` | date of the last Threads search; empty = never |
 | `threads_first_run_days` | depth of the first search, default 30 days |
 | `threads_overlap_days` | overlap of every next search with the previous one, default 3 days |
 
 ## Search window
 
-- **First run** (`threads_last_checked_date` empty): the last `threads_first_run_days` days.
-- **Next runs:** from `threads_last_checked_date` minus `threads_overlap_days` days to today. The overlap catches late-indexed posts and comments. Posts from the overlap that were seen before are still written to `raw_vacancies.json`: the CLI recognises them by post id (`src:threads:<id>`), shows `seen` / `reviewed` ones with 👁 and blocks only `applied` / `dismissed` (`references/dedup.md`).
-- After the search write `threads_last_checked_date` (today) to the profile and the result to the run journal.
+The window comes from `plan.json` (source `threads`), computed by the CLI from `sources.json`:
+
+- **First run** (no successful Threads scan yet): the last `threads_first_run_days` days.
+- **Next runs:** from the last successful scan minus `threads_overlap_days` days to today. The overlap catches late-indexed posts and comments. Posts from the overlap that were seen before are still written to `raw_vacancies.json`: the CLI recognises them by post id (`src:threads:<id>`), shows `seen` / `reviewed` ones with 👁 and blocks only `applied` / `dismissed` (`references/dedup.md`).
+- After the search report the result in `sources_ledger.json` (below); `pipeline.js finish` advances the window and writes the journal.
 
 ## Which criteria apply
 
@@ -61,7 +62,7 @@ Threads posts are short and often do not name the work format. So the filter is 
 
 ## Per-query state
 
-For every query of `threads_queries` and every account of `threads_accounts` keep `last_successful_scan` and `newest_post_at` (run state, `job-searcher-data/sources.json`). The window start is `last_successful_scan - threads_overlap_days`; a query that stopped early (scroll limit, login page, error) is `partial` and does not advance its `last_successful_scan`.
+State lives in `job-searcher-data/sources.json` and is written only by `pipeline.js finish`. Read the window from `plan.json` (`since`, per query `watermark` = newest post date seen, `cursor`). Report every query of `threads_queries` / account of `threads_accounts` in `sources_ledger.json` → `queries[]`: `{key, status, watermark: newest post date seen, cursor}`. A query that stopped early (scroll limit, login page, error) is `partial`: its watermark is not advanced, the cursor is kept for the next run.
 
 ## Ledger and journal
 

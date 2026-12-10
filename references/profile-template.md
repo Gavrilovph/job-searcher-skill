@@ -1,6 +1,6 @@
 # Profile template (neutral — no personal values)
 
-Fields the skill reads from the user's personal profile. Working copy: `job-searcher-data/profile.md` in the workspace (see `SKILL.md`). Empty or missing fields mean «no filter».
+Fields the skill reads from the user's personal profile. Working copy: `job-searcher-data/profile.md` in the workspace (see `SKILL.md`). Empty or missing fields mean «no filter». Each run the orchestrator converts it into `runs/<run_id>/profile.snapshot.json` with `schema_version: 1` (contract: `schemas/profile.schema.json`); the CLI reads only the snapshot. Scan state per source is not kept here — it lives in `job-searcher-data/sources.json` (written by `pipeline.js finish`).
 
 ```yaml
 language:                          # chosen in onboarding; messages and reports (letters use the vacancy language)
@@ -28,7 +28,6 @@ discovery_interval_days: 7         # full search for new channels/platforms
 ## Threads (modes/threads.md)
 threads_queries: []                # search phrasings built from job_title / keywords
 threads_accounts: []               # aggregator / recruiter accounts read in full each run
-threads_last_checked_date:         # empty = never searched
 threads_first_run_days: 30
 threads_overlap_days: 3
 
@@ -42,6 +41,7 @@ salary_floor:                      # the skill asks per run if empty
 salary_currency:                   # ISO code, e.g. RUB
 salary_period: month               # month / year
 salary_gross:                      # yes = floor is before tax, no = after; empty = not compared
+fx_rates:                          # optional, entered/confirmed by the user: {date, source, base: RUB, rates: {USD: 90.5}}; without it other currencies go to review
 cover_letter_title_exclusions: []
 
 ## Resume

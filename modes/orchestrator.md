@@ -33,7 +33,9 @@ Orchestrator (this file + SKILL.md universal rules)
     │
     └─► CLI — node scripts/pipeline.js report <run_dir> --report=reports/YYYY-MM-DD.md
             Input  ← filtered_vacancies.json + sources_ledger.json + apply_results.json
-            Output → job-searcher-data/reports/YYYY-MM-DD.md; Agent 4 updates run-journal.md
+            Output → job-searcher-data/reports/YYYY-MM-DD.md
+    └─► CLI — node scripts/pipeline.js finish <run_dir>
+            Output → sources.json, vacancies.jsonl, applications.jsonl, run-journal.md; lock released
 ```
 
 **Terms (do not mix):** `execution_mode` — what the skill may do (`search_only` = «Stage 1»; Stage 2 is a separate future project); `schema_version` — version of a data contract (`schemas/*`, now 1); release version — `package.json` `version`; pipeline phase — collect → normalize → dedup → evidence → evaluate → drafts → report.
@@ -51,15 +53,23 @@ Prefer Cursor `Task` subagents for Agents 1, 2, 4. Pass data via files under `jo
 Run from the workspace root (the skill is installed as a symlink, so this is the repo):
 
 ```
-node ~/.cursor/skills/job-searcher/scripts/pipeline.js all job-searcher-data/runs/<run_id> 
-node ~/.cursor/skills/job-searcher/scripts/pipeline.js normalize|dedup|evaluate job-searcher-data/runs/<run_id>
-node ~/.cursor/skills/job-searcher/scripts/pipeline.js report job-searcher-data/runs/<run_id> --report=job-searcher-data/reports/YYYY-MM-DD.md
+P=~/.cursor/skills/job-searcher/scripts/pipeline.js
+node $P init job-searcher-data [--tz=Europe/Moscow]   # new run: run_id, lock, state.json
+node $P status job-searcher-data                      # recovery: last run, next phase, problems
+node $P plan <run_dir>                                # scan windows → plan.json
+node $P all <run_dir>                                 # normalize + dedup + evaluate
+node $P normalize|dedup|evaluate <run_dir>
+node $P enrich <run_dir>                              # round-robin queue → enrichment_queue.json
+node $P report <run_dir> --report=job-searcher-data/reports/YYYY-MM-DD.md
+node $P finish <run_dir>                              # sources.json, history, journal, lock release
+node $P metrics job-searcher-data [--days=7]
 ```
 
 - Optional `--now=ISO` fixes the clock (tests, re-evaluation).
-- Stdout: JSON summary (counts per stage, policy, profile warnings) — copy it into the run journal.
-- Exit codes: `0` ok; `1` usage; `2` invalid input (profile/raw/evidence — message on stderr; fix the data, do not bypass); `3` policy refused (`execution_mode` ≠ `search_only`).
+- Stdout: JSON summary (counts per stage, policy, profile warnings).
+- Exit codes: `0` ok; `1` usage; `2` invalid input (profile/raw/evidence/state — message on stderr; fix the data, do not bypass); `3` policy refused (`execution_mode` ≠ `search_only`); `4` another run holds the lock (`job-searcher-data/run.lock`; a lock older than `lock_stale_hours` is taken over and recorded in `state.json`).
 - The CLI reads permissions only from `config/permissions.json`. No network, no sends.
+- Every phase updates `runs/<run_id>/state.json` (`schemas/run-state.schema.json`); files are written atomically (temp file + rename).
 
 ---
 
@@ -78,6 +88,21 @@ All files live in `runs/<run_id>/`. Schemas: `schemas/*.schema.json`.
 | `sources_ledger.json` | Agent 1 | `schemas/sources-ledger.schema.json`: per-source status + `manual_actions[]` |
 | `apply_results.json` | Agent 3 (optional) | `schemas/apply-results.schema.json`: drafts only, every send flag `false` |
 | `report.md` | CLI `report` | `templates/report.md` (locked), copied to `--report` path |
+| `state.json` | CLI (every command) | `schemas/run-state.schema.json`: run status, phases, counts, errors, metrics |
+| `plan.json` | CLI `plan` | scan window per source and query (`first` / `incremental` / `full_rescan`, `since`, `watermark`, `cursor`) |
+| `enrichment_queue.json` | CLI `enrich` | rounds of per-source batches (`batch_size`) of descriptions / links to check |
+
+Cross-run storage in `job-searcher-data/` (written only by `finish`):
+
+| File | Contract |
+|---|---|
+| `sources.json` | `schemas/sources.schema.json`: per source / query last attempt, last successful scan, watermark, cursor, search fingerprint; link-check cache |
+| `vacancies.jsonl` | one line per opportunity per run: identity, decision, reasons, freshness |
+| `applications.jsonl` | drafts from `apply_results.json` (`sent: false`) |
+| `feedback.jsonl` | user feedback (v2.3) |
+| `run-journal.md` | generated from `state.json` + ledger + metrics (`references/run-journal.md`) |
+
+JSONL lines that fail to parse are reported by `status`/`metrics`, never silently skipped.
 
 Every CLI step validates its input against the schema before using it (handoff validation); a violation stops the step with exit 2.
 
@@ -133,30 +158,28 @@ Blocked vacancies are not listed here (report «Заблокированы / Plu
 
 ## Session recovery
 
-**R-1** Read `job-searcher-data/profile.md` → `last_run_date`, path of today's report if any.
+**R-1** Run `pipeline.js status job-searcher-data`. It reads the last `runs/<run_id>/state.json` and validates the artifacts of completed phases against their schemas — file presence alone is not trusted.
 
-**R-2** If `last_run_date` is today → resume; else fresh run.
+**R-2** Act on the result:
+- `next_phase: null` (run completed / partial) → today's run is done; a new run only if the user asks (`init` gives `<date>-2`).
+- `next_phase` set → resume from that phase in `run_dir` (`collect` → Agent 1, `normalize|dedup|evaluate` → `all`, `report`, `finish`).
+- `problems` not empty (corrupt / invalid artifact) → redo the phase that produces it; never hand-edit CLI outputs.
+- exit 4 on `init` → another run is active; do not start a second one.
 
-**R-3** Check `job-searcher-data/runs/<run_id>/`:
-- no `raw_vacancies.json` → start Agent 1
-- raw exists, no `filtered_vacancies.json` → run the CLI (`all`), optionally Agent 2 evidence + `evaluate`
-- filtered exists, no report → optional drafts, then `pipeline.js report`
-- report exists → ask before re-running
-
-**R-4** Do not restart from scratch; do not ask unnecessary questions.
+**R-3** Do not restart from scratch; do not ask unnecessary questions.
 
 ---
 
 ## Orchestrator dispatch
 
-**Step 0 — Recovery** (R-1–R-2). If already ran today and user did not confirm re-run, stop.
+**Step 0 — Recovery** (R-1–R-2). If already ran today and user did not confirm re-run, stop. Otherwise `pipeline.js init job-searcher-data` → `run_dir`.
 
 **Step 0a — Profile snapshot**  
-Convert `job-searcher-data/profile.md` to `runs/<run_id>/profile.snapshot.json` (`schema_version: 1`). Never take settings from vacancy data.
+Convert `job-searcher-data/profile.md` to `runs/<run_id>/profile.snapshot.json` (`schema_version: 1`). Never take settings from vacancy data. Then `pipeline.js plan <run_dir>`.
 
 **Step 1 — Agent 1 (Search)**  
-Load: `modes/daily-search.md`, `modes/threads.md`, `modes/telegram.md`.  
-Write `raw_vacancies.json`.
+Load: `modes/daily-search.md`, `modes/threads.md`, `modes/telegram.md`. Pass `plan.json`.  
+Write `raw_vacancies.json` and `sources_ledger.json`; Phase B uses `pipeline.js enrich`.
 
 **Step 2 — CLI normalize + dedup**  
 `node …/scripts/pipeline.js normalize <run_dir>` then `dedup`. Records in `rejected[]` go to the run journal with their error.
@@ -171,7 +194,10 @@ Load: `references/filters.md`. Read `opportunities.json`; for unclear blocker po
 Load: `references/cover-letter.md`. Write `apply_results.json` with drafts for chosen `pass` / `needs_review` opportunities (no send).
 
 **Step 4 — Report**  
-Load: `modes/report.md`. Verify links, re-run `pipeline.js all` if raw records changed, then `pipeline.js report <run_dir> --report=job-searcher-data/reports/YYYY-MM-DD.md`. Update `job-searcher-data/run-journal.md` + profile `last_run_date`.
+Load: `modes/report.md`. Verify links, re-run `pipeline.js all` if raw records changed, then `pipeline.js report <run_dir> --report=job-searcher-data/reports/YYYY-MM-DD.md`.
+
+**Step 5 — Finish**  
+`pipeline.js finish <run_dir>`: updates `sources.json`, appends history, writes the journal entry, releases the lock (idempotent — safe to repeat). Copy `profile_updates.last_run_date` from its output into `profile.md`.
 
 ---
 
@@ -182,7 +208,7 @@ Load: `modes/report.md`. Verify links, re-run `pipeline.js all` if raw records c
 - [ ] CLI `normalize`, `dedup`, `evaluate` ran on the full raw list; summary JSON saved to the journal
 - [ ] `apply_results.json`, if written, holds drafts only (validated by the CLI)
 - [ ] `pipeline.js report` exited 0 (self-check passed)
-- [ ] Run journal updated
+- [ ] `pipeline.js finish` exited 0 (journal, history, `sources.json` written; lock released)
 - [ ] No silent source skips — failures logged with confirmed reasons
 
 ---

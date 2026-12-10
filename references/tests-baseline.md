@@ -1,4 +1,4 @@
-# Test baseline (v2.1)
+# Test baseline (v2.2)
 
 Generated from the actual output of `npm test` on 2026-12-10, Node v22.18.0. Regenerate this file whenever test counts change; never edit numbers by hand.
 
@@ -11,12 +11,15 @@ No dependencies, no network. Fixed clock in tests: `2026-12-10T12:00:00Z`.
 
 ## Result
 
-`npm test` → **177 tests, 177 pass, 0 fail, 0 todo, exit code 0.**
+`npm test` → **206 tests, 206 pass, 0 fail, 0 todo, exit code 0.**
 
 | Suite | Module | Tests | Pass |
 |---|---|---|---|
 | `tests/filter.test.js` | `scripts/filter.js` `evaluate()` | 76 | 76 |
 | `tests/report.test.js` | `scripts/report.js` + `templates/report.md` | 17 | 17 |
+| `tests/state.test.js` | `scripts/{storage,state,metrics}.js` + run lifecycle | 15 | 15 |
+| `tests/sources.test.js` | `scripts/sources.js` | 10 | 10 |
+| `tests/config.test.js` | `config/platforms.json`, `config/defaults.json` | 4 | 4 |
 | `tests/dedup.test.js` | `scripts/dedup.js` | 20 | 20 |
 | `tests/freshness.test.js` | `scripts/freshness.js` | 17 | 17 |
 | `tests/salary.test.js` | `scripts/salary.js` | 14 | 14 |
@@ -32,6 +35,8 @@ No dependencies, no network. Fixed clock in tests: `2026-12-10T12:00:00Z`.
 - **Dedup T-53…T-59, freshness T-60…T-67**, rewritten for the identity / age+availability contracts.
 - **Audit regressions** R-T1…R-T5 (freshness), R-D1…R-D6 (dedup), R-F1, R-F2 (filter) — all active.
 - **Report**: locked 7 sections, zero sends, every opportunity accounted once, links without tracking, TG message links, hidden-block counts, ledger + manual actions, new-platform routing, 👁 for seen, empty run, handoff validation (apply_results with a send, unknown id, wrong policy, missing criteria, bad ledger status), self-check on tampered output.
+- **Run lifecycle**: atomic writes, corrupt JSONL reported (not skipped), lock (O_EXCL, stale takeover, exit 4 on a concurrent `init`), unique `run_id`, recovery from `state.json` at every phase with schema-checked artifacts, failed phase recorded, idempotent `finish`, history + metrics + journal.
+- **Scan state**: first / incremental (overlap) / full rescan (interval, changed criteria), watermark advanced only for checked scans, partial keeps watermark and stores cursor, exclusions, round-robin enrichment with `batch_size`, link cache TTL.
 - **Integration** (`tests/fixtures/run/`): HH, Telegram (repost, untitled post, link-less post), Threads, a pagination copy, a prompt-injection post. Checked: counters per stage, decision per opportunity, rejected records reported, policy `search_only` with no external actions, injection changes neither the profile, permissions nor the blocker decision, evidence validation, policy gate, CLI exit codes, determinism.
 
 ## Expectations changed on purpose
@@ -64,3 +69,4 @@ No dependencies, no network. Fixed clock in tests: `2026-12-10T12:00:00Z`.
 | v2.0 It-5 | `evaluate()` + salary + profile | 151/151 |
 | v2.0 It-6 | + pipeline integration | 160/160 |
 | v2.1 | + report generator, handoff schemas | 177/177 |
+| v2.2 | + run state, lock, recovery, scan windows, history, metrics, platform registry | 206/206 |

@@ -13,6 +13,9 @@
   "daily_overlap_days": 3,
   "full_rescan_interval_days": 7,
   "batch_size": 20,
+  "link_check_ttl_hours": 24,
+  "lock_stale_hours": 6,
+  "metrics_window_days": 7,
   "show_no_salary": true,
   "timezone": "UTC"
 }
