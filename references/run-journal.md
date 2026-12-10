@@ -5,7 +5,7 @@ Answers: when was the last run, how long it took, what each source returned. Hum
 ## Where it is kept
 
 - **One markdown file:** `job-searcher-data/run-journal.md`, newest run at the **bottom**.
-- Written only by `pipeline.js finish <run_dir>` (once per `run_id`; repeating `finish` does not duplicate the entry). Do not write or edit rows by hand.
+- Written only by `pipeline.js finish <run_dir>` (one entry per `run_id`; repeating `finish` is a no-op). Re-running `normalize` / `dedup` / `evaluate` / `report` after `finish` reopens it: the next `finish` replaces this run's journal entry and its records in `vacancies.jsonl` / `applications.jsonl`, but does not move scan windows in `sources.json` again. Do not write or edit rows by hand.
 - Profile stores `last_run_date` (copied from `finish` output `profile_updates`) and `last_full_discovery_date`.
 - Not part of the locked daily report.
 

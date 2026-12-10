@@ -71,6 +71,11 @@ test('R-F2 "не только в России, можно из Армении" i
   assert.notEqual(crit(r, 'geo').result, 'block');
 });
 
+test('RU-only stated only in the listing snippet blocks', () => {
+  const r = evaluate(vacancy('Системный аналитик', 'Условия: Удаленный формат работы.', { work_format: 'remote', description_snippet: 'зп не указана; senior; удалённо по РФ' }), AUDIT, NOW);
+  assert.equal(r.blocked_reason, 'RU-only');
+});
+
 test('null description -> needs_review (incomplete), never pass', () => {
   const r = evaluate(vacancy('Системный аналитик', null, { work_format: 'remote' }), AUDIT, NOW);
   assert.equal(r.decision, 'needs_review');
@@ -135,6 +140,23 @@ test('semantic evidence "optional" overrides a requirements-section position', (
   const desc = 'Требования:\nSAP — используется соседней командой, вам не понадобится.';
   const r = evaluate(vacancy('Системный аналитик', desc, { work_format: 'remote', semantic_evidence: [{ criterion: 'tech_blocker', term: 'SAP', classification: 'context', quote: 'SAP — используется соседней командой', confidence: 'high' }] }), AUDIT, NOW);
   assert.equal(crit(r, 'tech_blockers').result, 'pass');
+});
+
+test('one-line description: blocker in inline «Требования:» blocks despite a later «Будет плюсом:»', () => {
+  const desc = 'Описание: Описания нет Задачи: Разработка новых фич Требования: Верстка (HTML+CSS) понимание: как работает браузер Работа с SAP с пониманием его механизмов Понимание паттернов Будет плюсом: Опыт работы с keycloak; Условия: Удаленный формат работы.';
+  const r = evaluate(vacancy('Системный аналитик', desc, { work_format: 'remote' }), AUDIT, NOW);
+  assert.equal(r.blocked_reason, 'blocker-tech:SAP');
+});
+
+test('one-line description: blocker in inline «Будет плюсом:» stays optional', () => {
+  const desc = 'Требования: Верстка и интеграции Будет плюсом: Работа с SAP; Условия: Удаленный формат работы.';
+  const r = evaluate(vacancy('Системный аналитик', desc, { work_format: 'remote' }), AUDIT, NOW);
+  assert.equal(crit(r, 'tech_blockers').result, 'pass');
+});
+
+test('lowercase «word:» inside a sentence is not a section heading', () => {
+  const r = evaluate(vacancy('Системный аналитик', 'Проект: решать задачи: интеграции с SAP и шинами.', { work_format: 'remote' }), AUDIT, NOW);
+  assert.equal(crit(r, 'tech_blockers').result, 'review');
 });
 
 test('unstructured mention without markers -> review (ambiguous), not block', () => {

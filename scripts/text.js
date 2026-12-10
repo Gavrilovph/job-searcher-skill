@@ -22,16 +22,23 @@ const HEADINGS = [
   ['context', 'условия|мы\\s+предлагаем|о\\s+компании|о\\s+нас|о\\s+проекте|бонусы|what\\s+we\\s+offer|we\\s+offer|benefits|about\\s+us|about\\s+the\\s+company'],
 ];
 const HEADING_RE = new RegExp(`^\\s*(?:[#*•\\-–—]\\s*)?(${HEADINGS.map(([, re]) => re).join('|')})[^\\n]{0,40}:?\\s*$`, 'gimu');
+// Same headings inside a line («… Требования: … Будет плюсом: …»): some sources flatten the page into one line.
+// Capitalised heading + colon only, so that «понимание: как работает» or «решать задачи: …» stay plain text.
+const INLINE_HEADING_RE = new RegExp(`(?<=^|[\\s.;!?])(${HEADINGS.map(([, re]) => re).join('|')})\\s*:`, 'giu');
 const kindOf = name => HEADINGS.find(([, re]) => new RegExp(`^(?:${re})`, 'iu').test(name))[0];
 
-// Splits a description into sections. Text before the first heading (or without headings) is 'unstructured'.
+// Splits a description into sections with their offsets. Text before the first heading (or without headings) is 'unstructured'.
 export function sections(desc) {
   const text = norm(desc);
-  const marks = [...text.matchAll(HEADING_RE)].map(m => ({ i: m.index, kind: kindOf(m[1].toLowerCase()) }));
+  const lineMarks = [...text.matchAll(HEADING_RE)].map(m => ({ i: m.index, end: m.index + m[0].length, kind: kindOf(m[1].toLowerCase()) }));
+  const inlineMarks = [...text.matchAll(INLINE_HEADING_RE)]
+    .filter(m => m[1][0] !== m[1][0].toLowerCase() && !lineMarks.some(l => m.index >= l.i && m.index < l.end))
+    .map(m => ({ i: m.index, kind: kindOf(m[1].toLowerCase()) }));
+  const marks = [...lineMarks, ...inlineMarks].sort((a, b) => a.i - b.i);
   const out = [];
-  if (!marks.length) return text.trim() ? [{ kind: 'unstructured', text }] : [];
-  if (text.slice(0, marks[0].i).trim()) out.push({ kind: 'unstructured', text: text.slice(0, marks[0].i) });
-  marks.forEach((m, k) => out.push({ kind: m.kind, text: text.slice(m.i, marks[k + 1] ? marks[k + 1].i : text.length) }));
+  if (!marks.length) return text.trim() ? [{ kind: 'unstructured', start: 0, text }] : [];
+  if (text.slice(0, marks[0].i).trim()) out.push({ kind: 'unstructured', start: 0, text: text.slice(0, marks[0].i) });
+  marks.forEach((m, k) => out.push({ kind: m.kind, start: m.i, text: text.slice(m.i, marks[k + 1] ? marks[k + 1].i : text.length) }));
   return out;
 }
 

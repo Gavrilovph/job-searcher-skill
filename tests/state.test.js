@@ -146,6 +146,36 @@ test('finish requires a report and is idempotent (no duplicate history or journa
   assert.equal(existsSync(lockPath(r.dataDir)), false, 'lock released');
 });
 
+test('re-running report after finish reopens finish; re-finish replaces this run history, keeps scan windows', () => {
+  const r = newRun();
+  fullRun(r);
+  const sourcesBefore = readFileSync(join(r.dataDir, 'sources.json'), 'utf8');
+  const apply = JSON.parse(readFileSync(join(r.runDir, FILES.applyResults), 'utf8'));
+  apply[1].cover_letter_draft = 'Updated draft';
+  writeFileSync(join(r.runDir, FILES.applyResults), JSON.stringify(apply));
+  writeFileSync(join(r.dataDir, STORE.journal), '# Run journal\n\n### 2026-12-09\n\nold entry\n' + readFileSync(join(r.dataDir, STORE.journal), 'utf8') + '\n### 2026-12-11\n\nnext entry\n');
+
+  const LATEST = new Date('2026-12-10T15:00:00Z');
+  runPipeline('report', r.runDir, { now: LATEST });
+  assert.equal(loadState(r.runDir).phases.finish.status, 'pending');
+  assert.equal(recover(r.dataDir).next_phase, 'finish');
+
+  const out = runPipeline('finish', r.runDir, { now: LATEST });
+  assert.equal(out.finish.already_finished, undefined);
+  assert.equal(readFileSync(join(r.dataDir, 'sources.json'), 'utf8').includes(LATEST.toISOString()), false, 'scan windows not moved');
+  assert.equal(JSON.parse(sourcesBefore).sources.hh.last_successful_scan_at, JSON.parse(readFileSync(join(r.dataDir, 'sources.json'), 'utf8')).sources.hh.last_successful_scan_at);
+  const apps = readJsonl(join(r.dataDir, STORE.applications)).records;
+  assert.equal(apps.length, 2);
+  assert.ok(apps.every(a => a.at === LATEST.toISOString()));
+  assert.equal(readJsonl(join(r.dataDir, STORE.vacancies)).records.filter(x => x.type === 'decision').length, 8);
+  const journal = readFileSync(join(r.dataDir, STORE.journal), 'utf8');
+  assert.equal(journal.split('### 2026-12-10\n').length, 2);
+  assert.match(journal, /### 2026-12-09\n\nold entry\n/);
+  assert.match(journal, /### 2026-12-11\n\nnext entry\n$/);
+  assert.equal(loadState(r.runDir).phases.finish.status, 'completed');
+  assert.equal(runPipeline('finish', r.runDir, { now: LATEST }).finish.already_finished, true);
+});
+
 test('finish: history files, metrics and run status', () => {
   const r = newRun();
   const out = fullRun(r);
@@ -154,7 +184,7 @@ test('finish: history files, metrics and run status', () => {
   assert.equal(records.filter(x => x.type === 'observation').length, 10);
   assert.equal(records.filter(x => x.type === 'decision').length, 8);
   const apps = readJsonl(join(r.dataDir, STORE.applications)).records;
-  assert.deepEqual(apps.map(a => [a.type, a.sent]), [['draft', false]]);
+  assert.deepEqual(apps.map(a => [a.type, a.sent]), [['draft', false], ['draft', false]]);
   const m = loadState(r.runDir).metrics;
   assert.deepEqual([m.raw, m.rejected, m.opportunities, m.pass, m.needs_review, m.block, m.sent], [11, 1, 8, 2, 1, 5, 0]);
   assert.equal(m.sources.hh.opportunities, 5);

@@ -22,7 +22,7 @@ function evaluated() {
   };
 }
 
-test('locked 7 sections in order, Stage 1 sends = 0', () => {
+test('locked 8 sections in order, Stage 1 sends = 0', () => {
   const { markdown } = generateReport(evaluated().inputs);
   assert.deepEqual([...markdown.matchAll(/^## (.+?)(?: \[\d+\])?$/gm)].map(m => m[1]), SECTIONS);
   assert.match(markdown, /^## Авто-отклики \[0\]\nНет вакансий$/m);
@@ -47,13 +47,44 @@ test('every opportunity is accounted for exactly once', () => {
   assert.deepEqual(stats, { manual: 3, new_platform_results: 0, blocked_shown: 3, blocked_hidden: 2, sent: 0 });
 });
 
-test('manual rows: links without tracking, TG message link, review reason, draft marker', () => {
+test('manual rows: links without tracking, TG message link, review reason, letter anchor', () => {
   const { markdown } = generateReport(evaluated().inputs);
   assert.match(markdown, /\[Системный аналитик\]\(https:\/\/hh\.ru\/vacancy\/1001\)/);
   assert.doesNotMatch(markdown, /utm_source/);
   assert.match(markdown, /https:\/\/t\.me\/fintech_hr\/42/);
   assert.match(markdown, /⚠️ проверить: роль указана только в тексте/);
-  assert.match(markdown, /черновик письма готов/);
+  assert.match(markdown, /\[письмо ↓1\]\(#letter-1\)/);
+});
+
+test('manual rows do not repeat the vacancy link; no route -> «через страницу вакансии»', () => {
+  const { markdown } = generateReport(evaluated().inputs);
+  assert.doesNotMatch(markdown, /открыть вакансию/);
+  const row = markdown.split('\n').find(l => l.includes('hh.ru/vacancy/1001'));
+  assert.equal((row.match(/hh\.ru\/vacancy\/1001/g) || []).length, 1);
+  const { inputs } = evaluated();
+  inputs.filtered.results.find(r => r.evaluation.decision === 'pass').contacts = [{ type: 'telegram', value: '@hr_bot' }];
+  assert.match(generateReport(inputs).markdown, /контакт: @hr_bot · \[письмо/);
+});
+
+test('«Черновики писем»: one entry per draft with anchor, title link and quoted text', () => {
+  const { markdown } = generateReport(evaluated().inputs);
+  const section = markdown.split('## Черновики писем [2]\n')[1].split('\n## ')[0];
+  assert.match(section, /^<a id="letter-1"><\/a>\n### 1\. .+ — \[Системный аналитик\]\(https:\/\/hh\.ru\/vacancy\/1001\)\n\nЗдравствуйте! \.\.\./);
+  assert.match(section, /<a id="letter-2"><\/a>\n### 2\. .+\n\nHello, team!\nI am a product analyst\./);
+  assert.doesNotMatch(section, /^> /m);
+});
+
+test('every pass needs a cover letter draft', () => {
+  const { inputs } = evaluated();
+  inputs.applyResults = inputs.applyResults.slice(0, 1);
+  assert.throws(() => generateReport(inputs), /no cover_letter_draft for pass src:threads:C1abcXYZ/);
+});
+
+test('self-check: a letter link without its anchor is reported', () => {
+  const { inputs } = evaluated();
+  const m = buildReportModel(inputs);
+  const md = renderReport(m).replace('<a id="letter-2"></a>', '');
+  assert.ok(checkReport(md, m).some(p => p.includes('letter anchor without target: #letter-2')));
 });
 
 test('seen-before opportunity is shown with 👁, not hidden', () => {

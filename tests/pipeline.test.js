@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, cpSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, cpSync, readFileSync, writeFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -105,6 +105,14 @@ test('CLI: exit 0 with JSON summary; exit 1 on usage; exit 2 on invalid profile'
   const bad = spawnSync(process.execPath, [CLI, 'all', dir], { encoding: 'utf8' });
   assert.equal(bad.status, 2);
   assert.match(bad.stderr, /english_level/);
+});
+
+test('CLI works when the skill directory is a symlink', () => {
+  const link = join(mkdtempSync(join(tmpdir(), 'jss-link-')), 'job-searcher');
+  symlinkSync(fileURLToPath(new URL('..', import.meta.url)), link);
+  const res = spawnSync(process.execPath, [join(link, 'scripts', 'pipeline.js'), 'all', freshRun(), '--now=2026-12-10T12:00:00Z'], { encoding: 'utf8' });
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(JSON.parse(res.stdout).evaluate.total, 8);
 });
 
 test('re-running the pipeline is deterministic', () => {

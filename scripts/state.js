@@ -69,6 +69,16 @@ export function startPhase(runDir, name, now = new Date()) {
   return updateState(runDir, s => { s.phases[name] = { ...s.phases[name], status: 'in_progress', started_at: now.toISOString(), error: null }; }, now);
 }
 
+// A step re-run after finish makes the persisted history stale, so finish has to run again.
+// sources_applied_at remembers that scan windows were already advanced by this run.
+export function reopenFinish(runDir, now = new Date()) {
+  if (loadState(runDir).phases.finish.status !== 'completed') return null;
+  return updateState(runDir, s => {
+    s.status = 'in_progress';
+    s.phases.finish = { ...s.phases.finish, status: 'pending', sources_applied_at: s.phases.finish.sources_applied_at ?? s.phases.finish.finished_at };
+  }, now);
+}
+
 export function finishPhase(runDir, name, { status = 'completed', counts = null, now = new Date() } = {}) {
   return updateState(runDir, s => { s.phases[name] = { ...s.phases[name], status, finished_at: now.toISOString(), counts }; }, now);
 }

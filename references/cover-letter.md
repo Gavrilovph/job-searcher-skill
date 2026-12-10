@@ -1,6 +1,6 @@
 # Cover letter drafts (Stage 1)
 
-Drafts only. The skill never submits a letter, never sends a message and never uploads a resume (see «Execution policy» in `SKILL.md`). A draft is placed into the report column «Как откликнуться» or a note next to the report, for the user to paste.
+Drafts only. The skill never submits a letter, never sends a message and never uploads a resume (see «Execution policy» in `SKILL.md`). Every `pass` vacancy gets a draft in `apply_results.json` (`cover_letter_draft`); `needs_review` ones optionally. The report shows the texts in the section «Черновики писем», linked from «Как откликнуться» as «письмо ↓N», for the user to paste.
 
 ## Language
 

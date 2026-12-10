@@ -10,7 +10,7 @@ const res = (criterion, result, reason_code, extra = {}) => ({ criterion, result
 
 // ---------- helpers ----------
 
-export const docsOf = o => (o.snapshots?.length ? o.snapshots : [o]).map(s => ({ id: s.id, title: norm(s.title), description: s.description == null ? null : norm(s.description), evidence: s.semantic_evidence || [] }));
+export const docsOf = o => (o.snapshots?.length ? o.snapshots : [o]).map(s => ({ id: s.id, title: norm(s.title), description: s.description == null ? null : norm(s.description), snippet: s.description_snippet == null ? null : norm(s.description_snippet), evidence: s.semantic_evidence || [] }));
 
 const flat = s => norm(s).toLowerCase().replace(/\s+/g, ' ');
 export const quoteVerified = (d, e) => {
@@ -41,27 +41,26 @@ function verifiedEvidence(docs, criterion, term) {
   return out;
 }
 
-// Sentence around a match and the clause right before the term (for negation).
+function sectionAt(hit) {
+  return sections(hit.text).find(s => s.start <= hit.index && hit.index < s.start + s.text.length)
+    || { kind: 'unstructured', start: 0, text: hit.text };
+}
+
+// Sentence around a match (never crossing its section) and the clause right before the term (for negation).
 function context(hit) {
   const t = hit.text;
+  const sec = sectionAt(hit);
+  const secEnd = sec.start + sec.text.length;
   let start = hit.index;
-  while (start > 0 && !/[.!?;\n]/.test(t[start - 1])) start--;
+  while (start > sec.start && !/[.!?;\n]/.test(t[start - 1])) start--;
   let end = hit.index + hit.match.length;
-  while (end < t.length && !/[.!?;\n]/.test(t[end])) end++;
+  while (end < secEnd && !/[.!?;\n]/.test(t[end])) end++;
   const sentence = t.slice(start, end);
   const clause = t.slice(start, hit.index).split(/[,:]/).at(-1);
   return { sentence, clause };
 }
 
-function sectionKind(hit) {
-  let offset = 0;
-  for (const s of sections(hit.text)) {
-    const at = hit.text.indexOf(s.text, offset);
-    if (at <= hit.index && hit.index < at + s.text.length) return s.kind;
-    offset = at + s.text.length;
-  }
-  return 'unstructured';
-}
+const sectionKind = hit => sectionAt(hit).kind;
 
 const isNegated = hit => hit.field !== 'title' && NEGATION_MARKERS.test(context(hit).clause);
 
@@ -152,7 +151,8 @@ function geo(o, p, docs) {
 
   if (excl.some(g => /^ru-only$/i.test(g))) {
     for (const d of docs) {
-      const text = `${d.title}\n${d.description || ''}`;
+      // The listing card often states the geo («удалённо по РФ») that the full page omits.
+      const text = `${d.title}\n${d.snippet || ''}\n${d.description || ''}`;
       for (const m of text.matchAll(RU_ONLY)) {
         if (NEGATED_BEFORE.test(text.slice(Math.max(0, m.index - 20), m.index))) continue;
         return res('geo', 'block', 'RU-only', { evidence: quote(text, m.index, m[0].length), source_id: d.id });

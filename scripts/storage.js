@@ -32,6 +32,16 @@ export function appendJsonl(path, records) {
   return records.length;
 }
 
+// Replaces one run's records (keeps the rest in order). A file with corrupt lines is never rewritten.
+export function replaceRunRecords(path, runId, records) {
+  const { records: all, errors } = readJsonl(path);
+  if (errors.length) throw new Error(`${path}: corrupt lines ${errors.map(e => e.line).join(', ')}, not rewriting`);
+  const kept = all.filter(r => r.run_id !== runId);
+  if (kept.length === all.length) return appendJsonl(path, records);
+  atomicWrite(path, [...kept, ...records].map(r => JSON.stringify(r) + '\n').join(''));
+  return records.length;
+}
+
 export class LockError extends Error {
   constructor(message, holder) { super(message); this.name = 'LockError'; this.holder = holder; }
 }

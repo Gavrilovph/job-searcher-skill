@@ -28,7 +28,7 @@ profile.md ─► profile.snapshot.json ─► plan (окна сканирова
   ─► Agent 1: raw_vacancies.json + sources_ledger.json
   ─► CLI: normalize → dedup → evaluate (+ rank) ─► filtered_vacancies.json
   ─► enrich (round-robin очередь описаний/ссылок) ─► повтор all
-  ─► report (locked 7 секций, self-check) ─► finish (sources.json, history, journal)
+  ─► report (locked 8 секций, self-check) ─► finish (sources.json, history, journal)
 ```
 
 - Каждый handoff валидируется по `schemas/*.schema.json`; запись атомарная; `runs/<run_id>/state.json` + lock.

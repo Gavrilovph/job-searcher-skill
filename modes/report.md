@@ -7,7 +7,7 @@ The daily report is produced by `node ~/.cursor/skills/job-searcher/scripts/pipe
 Inputs (all validated; exit 2 on any violation — fix the data, never bypass):
 - `filtered_vacancies.json` — from `pipeline.js evaluate`;
 - `sources_ledger.json` — from Agent 1 (`schemas/sources-ledger.schema.json`): one row per source + `manual_actions[]`;
-- `apply_results.json` (optional) — Stage 1 drafts (`schemas/apply-results.schema.json`); any `*_sent: true` is rejected.
+- `apply_results.json` — Stage 1 drafts (`schemas/apply-results.schema.json`); required for every `pass` (a `pass` without `cover_letter_draft` fails the command); any `*_sent: true` is rejected.
 
 **FORMAT IS LOCKED** — `templates/report.md`. Never change section order, column names or structure unless the user explicitly asks; a change goes into the template and `SECTIONS` in `scripts/report.js` together.
 
@@ -18,7 +18,8 @@ Inputs (all validated; exit 2 on any violation — fix the data, never bypass):
 | Header | date, `name` from profile, summary line «0 авто-откликов, 0 TG-сообщений, N вакансий требуют ручного отклика», funnel counts, «Источники» list from the ledger |
 | Авто-отклики [0] | Stage 1: always «Нет вакансий» |
 | TG-сообщения отправлены [0] | Stage 1: always «Нет вакансий» |
-| Требуют ручного отклика [N] | Платформа \| Компания \| Должность \| Как откликнуться \| Свежесть — every `pass` and `needs_review` (pass first). `needs_review` rows carry «⚠️ проверить: …» with the reasons; drafts are marked «черновик письма готов» |
+| Требуют ручного отклика [N] | Платформа \| Компания \| Должность \| Как откликнуться \| Свежесть — every `pass` and `needs_review` (pass first). the vacancy link lives only in «Должность»; «Как откликнуться» holds contacts, «письмо ↓N» (anchor to the draft), «👁 уже встречалась», `needs_review` reasons «⚠️ проверить: …», or «через страницу вакансии» when there is nothing else |
+| Черновики писем [N] | one entry per draft in table order: `<a id="letter-N"></a>`, `### N. Компания — [Должность](url)`, the draft text as is (no quote markers); «Нет черновиков» when empty |
 | Заблокированы / Plus [N] | Платформа \| Компания \| Должность \| Причина — blocks with a readable reason; RU-only, stale/closed, already applied and dismissed are only counted («Не показаны: …») |
 | Новые платформы — результаты поиска | non-blocked vacancies from ledger sources with `new_platform: true` |
 | Что сделать вручную | `manual_actions[]` + every `unavailable` / `not_checked` / `partial` source |
@@ -28,7 +29,7 @@ Warnings (work permit, English, unknown salary period, possible duplicate…) ar
 
 ## Self-check (in code)
 
-`checkReport()` fails the command if: section order differs; a heading count differs from the table rows; a section is empty; auto-apply / TG-sent ≠ 0; a link is not `https://`; a listed vacancy has no link or a Telegram row has no `t.me/<channel>/<id>`; an opportunity appears twice; not every opportunity is accounted for.
+`checkReport()` fails the command if: section order differs; a heading count differs from the table rows (for «Черновики писем» — from the `###` entries); a section is empty; auto-apply / TG-sent ≠ 0; a link is not `https://` (except `#letter-N`, which must have its anchor); a listed vacancy has no link or a Telegram row has no `t.me/<channel>/<id>`; an opportunity appears twice; not every opportunity is accounted for.
 
 ## Before running the report
 

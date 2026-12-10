@@ -63,16 +63,16 @@ A term present in both global and tech lists acts as global (a warning is emitte
 
 ### Tech blocker position rules (deterministic fallback)
 
-Sections are detected by headings (`scripts/text.js`):
+Sections are detected by headings (`scripts/text.js`) — on their own line, or inline in a flattened one-line description when capitalised and followed by a colon («… Требования: … Будет плюсом: …»):
 - requirements: «Требования», «Ожидания», «Обязанности», «Задачи», «Requirements», «Responsibilities», «Must have», …
 - optional: «Будет плюсом», «Желательно», «Приветствуется», «Nice to have», «Preferred»
 - context: «Условия», «Мы предлагаем», «О компании», «О проекте», «Benefits», «About us»
 
-Per occurrence: the sentence's optional markers («будет плюсом», «приветствуется», «не обязательно», «nice to have», «is a plus») win → optional; negation right before the term («без», «не используем», «no», «without») → negated; else the section decides; in unstructured text a sentence with required markers («обязательно», «требуется», «опыт работы с», «must») → required, otherwise ambiguous → review «пограничный блокер».
+Per occurrence (the sentence never crosses its section boundary): the sentence's optional markers («будет плюсом», «приветствуется», «не обязательно», «nice to have», «is a plus») win → optional; negation right before the term («без», «не используем», «no», «without») → negated; else the section decides; in unstructured text a sentence with required markers («обязательно», «требуется», «опыт работы с», «must») → required, otherwise ambiguous → review «пограничный блокер».
 
 ### RU-only
 
-Phrases: «удалённо по/из России/РФ», «на территории РФ/России», «работа в РФ», «только в/из/по РФ/России», «резидентов РФ», «только для граждан РФ», «РФ/РБ», «Удалёнка · Россия». A match preceded by «не», «не только», «кроме», «not only» is ignored.
+Phrases: «удалённо по/из России/РФ», «на территории РФ/России», «работа в РФ», «только в/из/по РФ/России», «резидентов РФ», «только для граждан РФ», «РФ/РБ», «Удалёнка · Россия». A match preceded by «не», «не только», «кроме», «not only» is ignored. Checked in the title, the listing snippet (`description_snippet` — cards often state «удалённо по РФ» that the full page omits) and the full description.
 
 ## Ranking (after the hard filters)
 
@@ -113,4 +113,5 @@ Phrases: «удалённо по/из России/РФ», «на террито
 - Nov 2026 #1: 1С only in description was missed → all blockers check full text of every snapshot.
 - Nov 2026 #2, #3–5: RU-only phrasings, filter ordering → criteria are independent and all evaluated.
 - Nov 2026 #6: tech blocker in «Будет плюсом» → section + sentence markers.
+- Dec 2026: «удалённо по РФ» only in the HireHi card snippet; Angular in an inline «Требования:» of a one-line description read as optional because of a later «Будет плюсом:» → snippet in geo, inline headings, section-bounded sentences.
 - Dec 2026 (audit P0-04): «будет плюсом, не обязательно» without headings, «не только в России», null description, unchecked salary/format/permit/English → covered by `evaluate()` and tests.

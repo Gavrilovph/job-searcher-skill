@@ -3,7 +3,7 @@
 // Data-dir commands: init | status | metrics <data_dir>; feedback <data_dir> add|undo|list
 // Run-dir commands:  plan | normalize | dedup | evaluate | all | enrich | report | finish <run_dir>
 // Options: --now=ISO --report=path.md --days=N
-import { existsSync, readFileSync, appendFileSync } from 'node:fs';
+import { existsSync, readFileSync, appendFileSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadPermissions, isAllowed, EXTERNAL_ACTIONS } from './permissions.js';
@@ -13,8 +13,8 @@ import { dedupVacancies, historyFromProfile } from './dedup.js';
 import { evaluate } from './filter.js';
 import { assertValid, validate, loadSchema } from './validate.js';
 import { generateReport } from './report.js';
-import { atomicWrite, readJson as readJsonPath, writeJson as writeJsonPath, appendJsonl, readJsonl, sha256 } from './storage.js';
-import { createRun, recover, hasState, loadState, updateState, startPhase, finishPhase, failPhase, completeRun, dataDirOf } from './state.js';
+import { atomicWrite, readJson as readJsonPath, writeJson as writeJsonPath, appendJsonl, readJsonl, replaceRunRecords, sha256 } from './storage.js';
+import { createRun, recover, hasState, loadState, updateState, startPhase, reopenFinish, finishPhase, failPhase, completeRun, dataDirOf } from './state.js';
 import { loadSources, saveSources, scanPlan, applyLedger, recordLinks, enrichmentQueue } from './sources.js';
 import { runMetrics, aggregateMetrics, journalEntry } from './metrics.js';
 import { setting } from './config.js';
@@ -131,7 +131,8 @@ export function stepReport(dir, { now, profile, reportPath }) {
   return { ...stats, path: reportPath || join(dir, FILES.report) };
 }
 
-// Persists the run (idempotent): source watermarks + link cache, jsonl history, metrics, journal, lock release.
+// Persists the run: source watermarks + link cache, jsonl history, metrics, journal, lock release.
+// Repeating finish is a no-op; after evaluate/report were re-run (finish reopened) it replaces this run's history and journal entry.
 export function stepFinish(dir, { now, profile }) {
   const state = loadState(dir);
   if (state.phases.finish.status === 'completed') return { already_finished: true, status: state.status, metrics: state.metrics };
@@ -142,27 +143,35 @@ export function stepFinish(dir, { now, profile }) {
   const applyResults = assertValid('apply-results', optional(dir, FILES.applyResults, []));
   const plan = optional(dir, FILES.plan, { sources: [] }).sources;
 
-  const { sources, changes } = applyLedger(loadSources(dataDir), ledger, plan, profile, now);
-  saveSources(dataDir, recordLinks(sources, normalized.vacancies));
+  const sourcesAppliedAt = state.phases.finish.sources_applied_at;
+  let changes = [];
+  if (sourcesAppliedAt) saveSources(dataDir, recordLinks(loadSources(dataDir), normalized.vacancies));
+  else {
+    const applied = applyLedger(loadSources(dataDir), ledger, plan, profile, now);
+    changes = applied.changes;
+    saveSources(dataDir, recordLinks(applied.sources, normalized.vacancies));
+  }
 
-  const already = path => readJsonl(join(dataDir, path)).records.some(r => r.run_id === runId);
-  if (!already(STORE.vacancies)) {
-    appendJsonl(join(dataDir, STORE.vacancies), [
-      ...normalized.vacancies.map(v => ({ type: 'observation', run_id: runId, observed_at: v.discovered_at, vacancy: v })),
-      ...filtered.results.map(r => ({ type: 'decision', run_id: runId, opportunity_id: r.opportunity_id, member_ids: r.member_ids, decision: r.evaluation.decision, blocked_reason: r.evaluation.blocked_reason, review_reasons: r.evaluation.review_reasons, evaluated_at: r.evaluation.evaluated_at })),
-    ]);
-  }
-  if (!already(STORE.applications)) {
-    appendJsonl(join(dataDir, STORE.applications), applyResults.map(a => ({ type: 'draft', run_id: runId, opportunity_id: a.opportunity_id, action: a.action, has_draft: !!a.cover_letter_draft, sent: false, at: now.toISOString() })));
-  }
+  replaceRunRecords(join(dataDir, STORE.vacancies), runId, [
+    ...normalized.vacancies.map(v => ({ type: 'observation', run_id: runId, observed_at: v.discovered_at, vacancy: v })),
+    ...filtered.results.map(r => ({ type: 'decision', run_id: runId, opportunity_id: r.opportunity_id, member_ids: r.member_ids, decision: r.evaluation.decision, blocked_reason: r.evaluation.blocked_reason, review_reasons: r.evaluation.review_reasons, evaluated_at: r.evaluation.evaluated_at })),
+  ]);
+  replaceRunRecords(join(dataDir, STORE.applications), runId,
+    applyResults.map(a => ({ type: 'draft', run_id: runId, opportunity_id: a.opportunity_id, action: a.action, has_draft: !!a.cover_letter_draft, sent: false, at: now.toISOString() })));
 
   const metrics = runMetrics({ normalized, opportunities, filtered, ledger, applyResults, state, now });
   const status = metrics.sources_incomplete.length ? 'partial' : 'completed';
   const journalPath = join(dataDir, STORE.journal);
-  if (!(existsSync(journalPath) && readFileSync(journalPath, 'utf8').includes(`### ${runId}\n`))) {
-    appendFileSync(journalPath, '\n' + journalEntry({ state: { ...state, status, updated_at: now.toISOString() }, ledger, metrics, profile, timeZone: setting(profile, 'timezone') }));
+  const entry = journalEntry({ state: { ...state, status, updated_at: now.toISOString() }, ledger, metrics, profile, timeZone: setting(profile, 'timezone') });
+  const journal = existsSync(journalPath) ? readFileSync(journalPath, 'utf8') : '';
+  const at = journal.indexOf(`### ${runId}\n`);
+  if (at === -1) appendFileSync(journalPath, '\n' + entry);
+  else {
+    const next = journal.indexOf('\n### ', at + 1);
+    atomicWrite(journalPath, journal.slice(0, at) + entry + (next === -1 ? '' : journal.slice(next)));
   }
-  finishPhase(dir, 'finish', { counts: { watermarks: changes.filter(c => c.watermark === 'advanced').length }, now });
+  const counts = sourcesAppliedAt ? state.phases.finish.counts : { watermarks: changes.filter(c => c.watermark === 'advanced').length };
+  finishPhase(dir, 'finish', { counts, now });
   completeRun(dir, { status, metrics, now });
   return { status, watermarks: changes, metrics, profile_updates: { last_run_date: now.toISOString().slice(0, 10) } };
 }
@@ -173,7 +182,10 @@ const PHASE_OF = { stepNormalize: 'normalize', stepDedup: 'dedup', stepEvaluate:
 function tracked(step, dir, ctx) {
   const phase = PHASE_OF[step.name];
   const track = phase && hasState(dir);
-  if (track) startPhase(dir, phase, ctx.now);
+  if (track) {
+    reopenFinish(dir, ctx.now);
+    startPhase(dir, phase, ctx.now);
+  }
   try {
     const result = step(dir, ctx);
     if (track) finishPhase(dir, phase, { counts: result, now: ctx.now });
@@ -239,7 +251,8 @@ const DATA_COMMANDS = new Set(['init', 'status', 'metrics', 'feedback']);
 const FEEDBACK_ARGS = { type: 'type', opportunity: 'opportunity_id', other: 'other_id', company: 'company', title: 'title', url: 'url', note: 'note', id: 'ref' };
 const EXIT = { PolicyError: 3, LockError: 4, FeedbackError: 2 };
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// realpath on both sides: the skill is usually installed as a symlink (~/.cursor/skills/job-searcher).
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const [command, dir, ...rest] = process.argv.slice(2);
   const arg = name => rest.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
   if (!command || !dir) {

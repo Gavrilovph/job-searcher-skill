@@ -8,7 +8,7 @@ const TEMPLATE_URL = new URL('../templates/report.md', import.meta.url);
 
 // Locked section order (modes/report.md). Changing it requires explicit user agreement.
 export const SECTIONS = Object.freeze([
-  'Авто-отклики', 'TG-сообщения отправлены', 'Требуют ручного отклика', 'Заблокированы / Plus',
+  'Авто-отклики', 'TG-сообщения отправлены', 'Требуют ручного отклика', 'Черновики писем', 'Заблокированы / Plus',
   'Новые платформы — результаты поиска', 'Что сделать вручную', 'Список новых платформ этого запуска',
 ]);
 
@@ -63,15 +63,25 @@ function freshnessCell(r) {
   return f.availability_status === 'active' || f.availability_status === 'unknown' ? age : `${age} · ⚠️ ${AVAILABILITY_LABELS_RU[f.availability_status]}`;
 }
 
-function howToApply(r, draft) {
-  const parts = [link('открыть вакансию', linkOf(r))];
+const letterAnchor = n => `letter-${n}`;
+
+// The vacancy link is already in the title column; this column holds only the route and notes.
+function howToApply(r, letterNo) {
+  const parts = [];
   const contacts = (r.contacts || []).map(c => (typeof c === 'string' ? c : c.value || c.handle)).filter(Boolean);
-  if (contacts.length) parts.push(`контакт: ${contacts.join(', ')}`);
-  if (r.seen_before) parts.push('👁 уже встречалась');
-  if (draft) parts.push('черновик письма готов');
-  if (r.evaluation.decision === 'needs_review') parts.push(`⚠️ проверить: ${r.evaluation.review_reasons.map(labelOf).join('; ')}`);
-  return parts.map(cell).join(' · ');
+  if (contacts.length) parts.push(cell(`контакт: ${contacts.join(', ')}`));
+  if (letterNo) parts.push(`[письмо ↓${letterNo}](#${letterAnchor(letterNo)})`);
+  if (r.seen_before) parts.push(cell('👁 уже встречалась'));
+  if (r.evaluation.decision === 'needs_review') parts.push(cell(`⚠️ проверить: ${r.evaluation.review_reasons.map(labelOf).join('; ')}`));
+  return parts.length ? parts.join(' · ') : 'через страницу вакансии';
 }
+
+const renderLetter = ({ n, r, text }) => [
+  `<a id="${letterAnchor(n)}"></a>`,
+  `### ${n}. ${cell(r.company)} — ${link(r.title || '(без заголовка)', linkOf(r))}`,
+  '',
+  text.trim(),
+].join('\n');
 
 const dateParts = (now, timeZone) => {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone, day: 'numeric', month: 'numeric', year: 'numeric' }).formatToParts(now).map(x => [x.type, x.value]));
@@ -86,7 +96,9 @@ export function buildReportModel({ filtered, ledger, applyResults = [], profile,
   const ids = new Set(filtered.results.map(r => r.opportunity_id));
   const unknown = applyResults.filter(a => !ids.has(a.opportunity_id)).map(a => a.opportunity_id);
   if (unknown.length) throw new Error(`apply_results: unknown opportunity_id ${unknown.join(', ')}`);
-  const drafts = new Set(applyResults.filter(a => a.cover_letter_draft).map(a => a.opportunity_id));
+  const drafts = new Map(applyResults.filter(a => a.cover_letter_draft?.trim()).map(a => [a.opportunity_id, a.cover_letter_draft]));
+  const noDraft = filtered.results.filter(r => r.evaluation.decision === 'pass' && !drafts.has(r.opportunity_id)).map(r => r.opportunity_id);
+  if (noDraft.length) throw new Error(`apply_results: no cover_letter_draft for pass ${noDraft.join(', ')}`);
 
   const newSources = new Set(ledger.sources.filter(s => s.new_platform).map(s => s.source_id));
   const visible = filtered.results.filter(r => r.evaluation.decision !== 'block');
@@ -96,15 +108,21 @@ export function buildReportModel({ filtered, ledger, applyResults = [], profile,
     || (READINESS[a.ranking?.readiness] ?? 3) - (READINESS[b.ranking?.readiness] ?? 3)
     || (b.ranking?.fit_score ?? -1) - (a.ranking?.fit_score ?? -1);
 
+  const manual = visible.filter(r => !newSources.has(r.source_id)).sort(order);
+  const newPlatformResults = visible.filter(r => newSources.has(r.source_id)).sort(order);
+  const letters = [...manual, ...newPlatformResults].filter(r => drafts.has(r.opportunity_id))
+    .map((r, i) => ({ n: i + 1, r, text: drafts.get(r.opportunity_id) }));
+
   return {
     now, profile,
     sources: ledger.sources,
     manualActions: ledger.manual_actions || [],
-    manual: visible.filter(r => !newSources.has(r.source_id)).sort(order),
-    newPlatformResults: visible.filter(r => newSources.has(r.source_id)).sort(order),
+    manual,
+    newPlatformResults,
     blockedShown: blocked.filter(r => !HIDDEN_BLOCK_REASONS.includes(r.evaluation.blocked_reason)),
     blockedHidden: blocked.filter(r => HIDDEN_BLOCK_REASONS.includes(r.evaluation.blocked_reason)),
-    drafts,
+    letters,
+    letterNo: new Map(letters.map(l => [l.r.opportunity_id, l.n])),
     total: filtered.results.length,
     summary: filtered.summary,
   };
@@ -136,11 +154,13 @@ export function renderReport(m) {
     tg_count: 0, tg: 'Нет вакансий',
     manual_count: m.manual.length,
     manual: table(['Платформа', 'Компания', 'Должность', 'Как откликнуться', 'Свежесть'],
-      m.manual.map(r => [cell(platformOf(r)), cell(r.company), link(r.title || '(без заголовка)', linkOf(r)), howToApply(r, m.drafts.has(r.opportunity_id)), cell(freshnessCell(r))])) || 'Нет вакансий',
+      m.manual.map(r => [cell(platformOf(r)), cell(r.company), link(r.title || '(без заголовка)', linkOf(r)), howToApply(r, m.letterNo.get(r.opportunity_id)), cell(freshnessCell(r))])) || 'Нет вакансий',
+    letters_count: m.letters.length,
+    letters: m.letters.length ? m.letters.map(renderLetter).join('\n\n') : 'Нет черновиков',
     blocked_count: m.blockedShown.length,
     blocked: [table(['Платформа', 'Компания', 'Должность', 'Причина'], blockedRows) || 'Нет вакансий', hiddenNote].filter(Boolean).join('\n\n'),
     new_platform_results: table(['Платформа', 'Вакансия (ссылка)', 'Компания', 'Статус/Действие'],
-      m.newPlatformResults.map(r => [cell(platformOf(r)), link(r.title || '(без заголовка)', linkOf(r)), cell(r.company), howToApply(r, m.drafts.has(r.opportunity_id))])) || 'Нет вакансий',
+      m.newPlatformResults.map(r => [cell(platformOf(r)), link(r.title || '(без заголовка)', linkOf(r)), cell(r.company), howToApply(r, m.letterNo.get(r.opportunity_id))])) || 'Нет вакансий',
     todo: todo.length ? todo.map((t, i) => `${i + 1}. ${t}`).join('\n') : '—',
     new_platforms: table(['Платформа', 'URL', 'Найдено вакансий', 'Добавлена в профиль?'],
       m.sources.filter(s => s.new_platform).map(s => [cell(s.name), s.url ? link(s.url, s.url) : '—', cell(s.found ?? '—'), s.added_to_profile ? 'да' : 'нет'])) || '—',
@@ -156,11 +176,17 @@ export function checkReport(md, m) {
   headings.forEach((h, i) => {
     const body = md.slice(h.at, headings[i + 1]?.at ?? md.length).split('\n').slice(1).join('\n').trim();
     if (!body) problems.push(`empty section "${h.name}"`);
-    const dataRows = Math.max(0, body.split('\n').filter(l => /^\| /.test(l)).length - 1);
-    if (h.count != null && h.count !== dataRows) problems.push(`count mismatch in "${h.name}": heading ${h.count}, rows ${dataRows}`);
+    const items = h.name === 'Черновики писем'
+      ? body.split('\n').filter(l => /^### /.test(l)).length
+      : Math.max(0, body.split('\n').filter(l => /^\| /.test(l)).length - 1);
+    if (h.count != null && h.count !== items) problems.push(`count mismatch in "${h.name}": heading ${h.count}, rows ${items}`);
   });
   if (headings[0]?.count !== 0 || headings[1]?.count !== 0) problems.push('Stage 1: auto-apply and TG-sent must be 0');
-  for (const [, url] of md.matchAll(/\]\(([^)]*)\)/g)) if (!/^https:\/\/\S+$/.test(url)) problems.push(`non-https or malformed link: ${url}`);
+  for (const [, url] of md.matchAll(/\]\(([^)]*)\)/g)) {
+    if (/^#letter-\d+$/.test(url)) {
+      if (!md.includes(`<a id="${url.slice(1)}"></a>`)) problems.push(`letter anchor without target: ${url}`);
+    } else if (!/^https:\/\/\S+$/.test(url)) problems.push(`non-https or malformed link: ${url}`);
+  }
   for (const r of [...m.manual, ...m.newPlatformResults]) {
     const url = linkOf(r);
     if (!url) problems.push(`no link for ${r.opportunity_id}`);
