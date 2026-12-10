@@ -1,1 +1,19 @@
 JOB_SEARCHER_LLM_AUDIT.md
+
+# Personal user data (profile, resume, runs, reports) — never commit
+job-searcher-data/
+
+# Resumes and other personal documents
+*.pdf
+*.docx
+
+# Secrets and local env
+.env
+.env.*
+*.pem
+*.key
+
+# Local / OS
+.DS_Store
+node_modules/
+*.tmp
