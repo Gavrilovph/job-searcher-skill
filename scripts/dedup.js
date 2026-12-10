@@ -1,16 +1,27 @@
-export const normText = s => (s || '').toLowerCase().replace(/[«»""''\-–—\/\\|]/g, ' ').replace(/\s+/g, ' ').trim();
+import { sourceIdOf } from './normalize.js';
 
-export const normCompany = s => normText(s)
-  .replace(/\b(ооо|оао|зао|пао|ао|нко|ип|inc\.?|ltd\.?|llc\.?|gmbh|s\.?a\.?|b\.?v\.?|corp\.?)\b/gi, '')
-  .replace(/\s+/g, ' ').trim();
+// ---------- normalisation helpers ----------
 
-export const normUrl = u => {
+export const normText = s => (s || '').normalize('NFKC').toLowerCase().replace(/ё/g, 'е')
+  .replace(/[«»"“”„'‘’`\-–—\/\\|()[\],.:;!?]/g, ' ').replace(/\s+/g, ' ').trim();
+
+const LEGAL_FORMS = ['ооо', 'оао', 'зао', 'пао', 'ао', 'нко', 'ип', 'тоо', 'inc', 'ltd', 'llc', 'llp', 'gmbh', 'ag', 'se', 'sa', 'bv', 'corp', 'co', 'plc', 'limited'];
+const LEGAL_RE = new RegExp(`(?<![\\p{L}\\p{N}])(?:${LEGAL_FORMS.join('|')})(?![\\p{L}\\p{N}])`, 'gu');
+export const normCompany = s => normText(s).replace(LEGAL_RE, ' ').replace(/\s+/g, ' ').trim();
+
+const TRACKING_PARAMS = /^(utm_.*|gclid|fbclid|yclid|msclkid|_openstat|mc_cid|mc_eid|ref|ref_src|referrer|from|hhtmfrom|hhtmfromlabel|trk|trackingid|refid|igshid|si|xtor)$/i;
+
+// Strips only known tracking parameters; keeps meaningful query, fragment and path case.
+export function normUrl(u) {
   if (!u) return '';
   try {
-    const p = new URL(u.startsWith('http') ? u : 'https://' + u);
-    return (p.hostname.replace(/^www\./, '') + p.pathname).replace(/\/$/, '').toLowerCase();
-  } catch { return (u || '').toLowerCase().trim(); }
-};
+    const p = new URL(/^https?:\/\//i.test(u) ? u : 'https://' + u);
+    const params = [...p.searchParams.entries()].filter(([k]) => !TRACKING_PARAMS.test(k)).sort(([a], [b]) => a.localeCompare(b));
+    const query = params.length ? '?' + new URLSearchParams(params).toString() : '';
+    const path = p.pathname.replace(/\/+$/, '');
+    return p.hostname.toLowerCase().replace(/^www\./, '') + path + query + (p.hash && p.hash !== '#' ? p.hash : '');
+  } catch { return String(u).trim(); }
+}
 
 export const trigramSim = (a, b) => {
   if (!a || !b) return 0;
@@ -21,79 +32,221 @@ export const trigramSim = (a, b) => {
   return (2 * inter) / (ta.size + tb.size || 1);
 };
 
-export const vacancyFingerprint = (a, b) => {
-  const signals = [];
-  let score = 0;
-  if (a.id && b.id && a.id === b.id) return { score: 100, signals: ['exact-id'] };
+// ---------- identity ----------
 
-  const normA_url = normUrl(a.url);
-  const normB_url = normUrl(b.url);
-  if (normA_url && normB_url && normA_url === normB_url) {
-    signals.push('exact-url');
-    score += 90;
-  } else if (normA_url && normB_url) {
-    const canon = u => u.split('?')[0];
-    if (canon(normA_url) === canon(normB_url)) { signals.push('canonical-url'); score += 80; }
-  }
+const HH_VACANCY_URL = /(?:^|\.)(?:hh\.(?:ru|kz|uz|ge|am)|rabota\.by|hh1\.az)\/vacancy\/(\d+)/;
 
-  const compA = normCompany(a.company), compB = normCompany(b.company);
-  const titleA = normText(a.title), titleB = normText(b.title);
-  if (compA && compB && compA === compB) {
-    if (titleA && titleB && titleA === titleB) { signals.push('exact-company-title'); score += 60; }
-    else if (titleA && titleB) {
-      const sim = trigramSim(titleA, titleB);
-      if (sim >= 0.85) { signals.push('company-match+title-sim:' + sim.toFixed(2)); score += 50; }
-    }
-  }
-  if (score === 0) return { score: 0, signals: ['distinct'] };
+// Keys that prove "same vacancy". Shared attributes (company, title, date) never produce a key.
+export function identityKeys(v) {
+  const keys = [`src:${v.source_id}:${v.source_vacancy_id}`];
+  const nu = normUrl(v.url);
+  const hh = HH_VACANCY_URL.exec(nu);
+  if (hh) keys.push(`src:hh:${hh[1]}`);
+  else if (nu && v.canonical_url_verified) keys.push(`url:${nu}`);
+  if (v.ats_requisition_id && v.company) keys.push(`ats:${normCompany(v.company)}:${String(v.ats_requisition_id).trim().toLowerCase()}`);
+  return [...new Set(keys)];
+}
+
+const srcKeys = keys => keys.filter(k => k.startsWith('src:'));
+const sourceOfKey = k => k.split(':')[1];
+
+// ---------- fuzzy similarity (candidates only, never merges) ----------
+
+const comparableSalary = (a, b) => a?.min > 0 && b?.min > 0 && a.currency && a.currency === b.currency && a.period === b.period;
+
+export function similarity(a, b) {
+  const signals = [], contradictions = [];
+  const ca = normCompany(a.company), cb = normCompany(b.company);
+  if (!ca || ca !== cb) return { score: 0, signals: ['different-company'], contradictions };
+  const ta = normText(a.title), tb = normText(b.title);
+  const sim = ta && tb ? trigramSim(ta, tb) : 0;
+  if (ta && ta === tb) signals.push('same-company-title');
+  else if (sim >= 0.85) signals.push('same-company+title-sim:' + sim.toFixed(2));
+  else return { score: 0, signals: ['different-title'], contradictions };
+  let score = ta === tb ? 60 : 50;
 
   if (a.location && b.location) {
-    const locA = normText(a.location), locB = normText(b.location);
-    if (locA && locB && locA === locB) { signals.push('location-match'); score += 10; }
+    if (normText(a.location) === normText(b.location)) { signals.push('location-match'); score += 10; }
+    else contradictions.push('different-location');
   }
-  if (a.posted_date && b.posted_date) {
-    const diff = Math.abs(new Date(a.posted_date) - new Date(b.posted_date)) / 86400000;
-    if (diff <= 7) { signals.push('date-within-7d'); score += 5; }
+  if (a.published_at && b.published_at) {
+    const diff = Math.abs(Date.parse(a.published_at) - Date.parse(b.published_at)) / 86400000;
+    if (diff <= 7) { signals.push('date-within-7d'); score += 5; } else if (diff > 30) contradictions.push('dates-30d-apart');
   }
-  if (a.salary_min != null && b.salary_min != null && a.salary_min > 0 && b.salary_min > 0) {
-    const ratio = Math.abs(a.salary_min - b.salary_min) / Math.max(a.salary_min, b.salary_min);
-    if (ratio <= 0.1) { signals.push('salary-match'); score += 5; }
+  if (comparableSalary(a.salary, b.salary)) {
+    const ratio = Math.abs(a.salary.min - b.salary.min) / Math.max(a.salary.min, b.salary.min);
+    if (ratio <= 0.1) { signals.push('salary-match'); score += 5; } else contradictions.push('different-salary');
   }
-  return { score, signals };
-};
+  if (a.source_id === b.source_id && a.source_vacancy_id !== b.source_vacancy_id) {
+    const da = normText(a.description), db = normText(b.description);
+    if (!(da && db && trigramSim(da, db) >= 0.9)) contradictions.push('same-source-different-id');
+  }
+  return { score, signals, contradictions };
+}
 
-const seenEntry = v => ({ platform: v.platform, url: v.url, id: v.id, posted_date: v.posted_date, source_channel: v.source_channel || null, tg_message_link: v.tg_message_link || null });
+// ---------- representative choice (order-independent) ----------
 
-export const mergeVacancies = (canonical, duplicate) => {
-  const seen_in = [...(canonical.seen_in || [seenEntry(canonical)])];
-  seen_in.push(seenEntry(duplicate));
-  const dates = seen_in.map(s => s.posted_date).filter(Boolean).sort();
-  return { ...canonical, seen_in, posted_date: dates[0] || canonical.posted_date, dedup_confidence: 'confident', dedup_flag: null };
-};
+const KIND_RANK = { platform: 0, telegram: 1, threads: 1 };
+const repRank = v => [v.is_repost ? 1 : 0, KIND_RANK[v.source_kind] ?? 2, -(v.description || '').length, v.id];
+const cmpRank = (a, b) => { const ra = repRank(a), rb = repRank(b); for (let i = 0; i < ra.length; i++) if (ra[i] !== rb[i]) return ra[i] < rb[i] ? -1 : 1; return 0; };
 
-export const dedupVacancies = (raw, history) => {
-  const result = [], usedIdx = new Set();
-  for (let i = 0; i < raw.length; i++) {
-    if (usedIdx.has(i)) continue;
-    let canonical = { ...raw[i] };
-    if (!canonical.seen_in) canonical.seen_in = [seenEntry(canonical)];
-    for (let j = i + 1; j < raw.length; j++) {
-      if (usedIdx.has(j)) continue;
-      const fp = vacancyFingerprint(canonical, raw[j]);
-      if (fp.score >= 70) { canonical = mergeVacancies(canonical, raw[j]); usedIdx.add(j); }
-      else if (fp.score >= 50) {
-        canonical = mergeVacancies(canonical, raw[j]);
-        canonical.dedup_confidence = 'probable';
-        canonical.dedup_flag = 'probable';
-        canonical.dedup_signals = fp.signals;
-        usedIdx.add(j);
+const CONFLICT_FIELDS = ['title', 'company', 'location', 'work_format', 'published_at'];
+function conflictsOf(members) {
+  const out = [];
+  for (const f of CONFLICT_FIELDS) {
+    const vals = members.filter(m => m[f] != null && m[f] !== '').map(m => ({ id: m.id, value: m[f] }));
+    if (new Set(vals.map(v => (f === 'company' ? normCompany(v.value) : String(v.value)))).size > 1) out.push({ field: f, values: vals });
+  }
+  const salaries = members.filter(m => m.salary).map(m => ({ id: m.id, value: m.salary }));
+  if (new Set(salaries.map(s => JSON.stringify(s.value))).size > 1) out.push({ field: 'salary', values: salaries });
+  return out;
+}
+
+// ---------- history ----------
+
+const STATE_RANK = { seen: 1, reviewed: 2, dismissed: 3, applied: 4 };
+
+// Accepts current entries {source_id, source_vacancy_id, url?, company?, title?, state?}
+// and legacy ones {id, platform?, url?, company?, title?}.
+export function normalizeHistoryEntry(h) {
+  let source_id = h.source_id || (h.platform ? sourceIdOf(h.platform) : null);
+  let svid = h.source_vacancy_id != null ? String(h.source_vacancy_id) : null;
+  if (!svid && h.id != null) {
+    const m = /^([a-z0-9.-]{1,16})_(.+)$/i.exec(String(h.id));
+    if (m && (!source_id || sourceIdOf(m[1]) === source_id)) { source_id = source_id || sourceIdOf(m[1]); svid = m[2]; }
+    else svid = String(h.id);
+  }
+  const entry = { source_id, source_vacancy_id: svid, url: h.url || null, company: h.company || null, title: h.title || null, state: h.state || 'seen', at: h.at || null };
+  const keys = [];
+  if (source_id && svid) keys.push(`src:${source_id}:${svid}`);
+  const hh = HH_VACANCY_URL.exec(normUrl(entry.url));
+  if (hh) keys.push(`src:hh:${hh[1]}`);
+  return { ...entry, keys };
+}
+
+// Builds history from the profile snapshot: `history[]` plus legacy `applied_ids`, `{platform}_applied_ids`, `manual_reviewed`.
+export function historyFromProfile(profile = {}) {
+  const out = [...(profile.history || [])];
+  for (const id of profile.applied_ids || []) out.push({ id: String(id), platform: 'hh', state: 'applied' });
+  for (const [k, list] of Object.entries(profile)) {
+    if (k.endsWith('_applied_ids') && k !== 'applied_ids') for (const id of list || []) out.push({ id: String(id), platform: k.replace(/_applied_ids$/, ''), state: 'applied' });
+  }
+  for (const item of profile.manual_reviewed || []) out.push(typeof item === 'object' ? { ...item, state: item.state || 'dismissed' } : { id: String(item), state: 'dismissed' });
+  return out;
+}
+
+// ---------- main ----------
+
+class UnionFind {
+  constructor() { this.parent = new Map(); }
+  find(x) { if (!this.parent.has(x)) this.parent.set(x, x); let r = x; while (this.parent.get(r) !== r) r = this.parent.get(r); this.parent.set(x, r); return r; }
+  union(a, b) { const ra = this.find(a), rb = this.find(b); if (ra !== rb) this.parent.set(ra < rb ? rb : ra, ra < rb ? ra : rb); }
+}
+
+// vacancies: normalized vacancies (scripts/normalize.js). history: raw history entries (see historyFromProfile).
+// Returns one opportunity per proven identity. No record is ever dropped: every input is in some opportunity's snapshots.
+export function dedupVacancies(vacancies, history = []) {
+  // The same record fetched twice (pagination overlap) collapses; differing copies stay as extra snapshots.
+  const copies = new Map();
+  for (const v of vacancies) {
+    if (!copies.has(v.id)) copies.set(v.id, new Map());
+    copies.get(v.id).set(JSON.stringify(v), v);
+  }
+  const extraSnapshots = new Map();
+  const records = [...copies.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([id, variants]) => {
+    const list = [...variants.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, v]) => v).sort(cmpRank);
+    if (list.length > 1) extraSnapshots.set(id, list.slice(1));
+    return list[0];
+  });
+
+  const uf = new UnionFind();
+  const keysOf = new Map(records.map(r => [r.id, identityKeys(r)]));
+  // Platform vacancy ids per group: two different ids of one platform are two vacancies.
+  // Telegram / Threads post ids are excluded: several posts may repost one vacancy.
+  const platformIds = keys => new Set(srcKeys(keys).filter(k => !['telegram', 'threads'].includes(sourceOfKey(k))));
+  const groupIds = new Map(records.map(r => [r.id, platformIds(keysOf.get(r.id))]));
+  const blocked = [];
+
+  // Edges processed in key order: the result does not depend on input order.
+  const owners = new Map();
+  for (const r of records) for (const k of keysOf.get(r.id)) { if (!owners.has(k)) owners.set(k, []); owners.get(k).push(r.id); }
+  for (const k of [...owners.keys()].sort()) {
+    const ids = owners.get(k);
+    for (let i = 1; i < ids.length; i++) {
+      const ra = uf.find(ids[0]), rb = uf.find(ids[i]);
+      if (ra === rb) continue;
+      const sa = groupIds.get(ra), sb = groupIds.get(rb);
+      const clash = [...sa].some(x => [...sb].some(y => x !== y && sourceOfKey(x) === sourceOfKey(y)));
+      if (clash) { blocked.push({ key: k, a: ids[0], b: ids[i] }); continue; }
+      uf.union(ra, rb);
+      groupIds.set(uf.find(ra), new Set([...sa, ...sb]));
+    }
+  }
+
+  const groups = new Map();
+  for (const r of records) { const root = uf.find(r.id); if (!groups.has(root)) groups.set(root, []); groups.get(root).push(r); }
+
+  const hist = history.map(normalizeHistoryEntry);
+  const opportunities = [...groups.values()].map(members => {
+    const sorted = [...members].sort(cmpRank);
+    const rep = sorted[0];
+    const keys = [...new Set(members.flatMap(m => keysOf.get(m.id)))].sort();
+    const snapshots = sorted.flatMap(m => [m, ...(extraSnapshots.get(m.id) || [])]);
+    const pubs = members.map(m => m.published_at).filter(Boolean).sort();
+    const reposts = members.map(m => m.source_posted_at).filter(Boolean).sort();
+    const matched = hist.filter(h => h.keys.some(k => keys.includes(k)));
+    const user_state = matched.reduce((s, h) => ((STATE_RANK[h.state] || 0) > (STATE_RANK[s] || 0) ? h.state : s), null);
+    return {
+      ...rep,
+      opportunity_id: keys.find(k => k.startsWith('src:')) || keys[0],
+      identity_keys: keys,
+      member_ids: sorted.map(m => m.id),
+      seen_in: sorted.map(m => ({ source_id: m.source_id, id: m.id, url: m.url, post_url: m.post_url, tg_message_link: m.tg_message_link, published_at: m.published_at, source_posted_at: m.source_posted_at })),
+      snapshots,
+      published_at_earliest: pubs[0] || null,
+      source_posted_at_latest: reposts.at(-1) || null,
+      conflicts: conflictsOf(members),
+      dedup_confidence: members.length > 1 ? 'confirmed' : null,
+      possible_duplicates: [],
+      seen_before: matched.length > 0,
+      seen_before_keys: matched.flatMap(h => h.keys.filter(k => keys.includes(k))),
+      user_state,
+      history_possible_matches: [],
+    };
+  }).sort((a, b) => (a.opportunity_id < b.opportunity_id ? -1 : 1));
+
+  // Possible duplicates between opportunities: flagged on both, never merged.
+  let possiblePairs = 0;
+  for (let i = 0; i < opportunities.length; i++) {
+    for (let j = i + 1; j < opportunities.length; j++) {
+      const a = opportunities[i], b = opportunities[j];
+      const s = similarity(a, b);
+      if (s.score >= 50 && s.contradictions.length === 0) {
+        possiblePairs++;
+        a.possible_duplicates.push({ opportunity_id: b.opportunity_id, signals: s.signals });
+        b.possible_duplicates.push({ opportunity_id: a.opportunity_id, signals: s.signals });
       }
     }
-    for (const h of (history || [])) {
-      const fp = vacancyFingerprint(canonical, h);
-      if (fp.score >= 70) { canonical.seen_before = true; canonical.seen_before_id = h.id; break; }
-    }
-    result.push(canonical);
   }
-  return result;
-};
+  for (const o of opportunities) {
+    if (o.seen_before) continue;
+    for (const h of hist) {
+      if (!h.company || !h.title) continue;
+      const s = similarity(o, { ...h, location: null, published_at: null, salary: null, description: null, source_vacancy_id: h.source_vacancy_id });
+      if (s.score >= 50 && s.contradictions.length === 0) o.history_possible_matches.push({ keys: h.keys, state: h.state, signals: s.signals });
+    }
+  }
+
+  return {
+    opportunities,
+    stats: {
+      input_records: vacancies.length,
+      unique_records: records.length,
+      opportunities: opportunities.length,
+      merged_records: records.length - opportunities.length,
+      possible_duplicate_pairs: possiblePairs,
+      blocked_merges: blocked,
+      seen_before: opportunities.filter(o => o.seen_before).length,
+    },
+  };
+}
