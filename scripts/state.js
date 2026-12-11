@@ -123,7 +123,7 @@ export function recover(dataDir) {
   const runId = runs.at(-1), runDir = join(dir, runId);
   let state;
   try { state = loadState(runDir); } catch (e) { return { run_id: runId, run_dir: runDir, next_phase: 'init', problems: [`state.json unusable: ${e.message}`] }; }
-  if (state.status === 'completed') return { run_id: runId, run_dir: runDir, status: state.status, next_phase: null, problems: [] };
+  if (state.phases.finish.status === 'completed') return { run_id: runId, run_dir: runDir, status: state.status, next_phase: null, problems: [] };
   const problems = [];
   for (const name of PHASES) {
     const p = state.phases[name];

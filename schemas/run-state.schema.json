@@ -25,6 +25,7 @@
     },
     "sources": { "type": "object" },
     "metrics": { "type": ["object", "null"] },
+    "pruned": { "type": "array", "items": { "type": "string" }, "description": "artifacts removed by finish; the run can no longer be re-evaluated" },
     "errors": { "type": "array", "items": { "type": "object", "required": ["phase", "error", "at"] } }
   },
   "$defs": {

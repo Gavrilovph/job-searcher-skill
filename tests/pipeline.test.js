@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, cpSync, readFileSync, writeFileSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, cpSync, readFileSync, writeFileSync, symlinkSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -129,6 +129,44 @@ test('CLI works when the skill directory is a symlink', () => {
   const res = spawnSync(process.execPath, [join(link, 'scripts', 'pipeline.js'), 'all', freshRun(), '--now=2026-12-10T12:00:00Z'], { encoding: 'utf8' });
   assert.equal(res.status, 0, res.stderr);
   assert.equal(JSON.parse(res.stdout).evaluate.total, 8);
+});
+
+const cdp = value => JSON.stringify({ result: { type: 'string', value: JSON.stringify(value) } }) + '\n\nsaved by browser_cdp';
+
+test('collect: merges parts/*.json (plain, {items}, CDP result), skips parts/tmp, validates records', () => {
+  const dir = freshRun();
+  mkdirSync(join(dir, FILES.parts, 'tmp'), { recursive: true });
+  writeFileSync(join(dir, FILES.parts, 'hh.json'), JSON.stringify([{ platform: 'hh.ru', title: 'A', url: 'https://hh.ru/vacancy/1' }]));
+  writeFileSync(join(dir, FILES.parts, 'habr.json'), cdp({ items: [{ platform: 'habr', title: 'B' }, { platform: 'habr', title: 'C' }] }));
+  writeFileSync(join(dir, FILES.parts, 'tmp', 'dump.json'), '{"not": "records"}');
+  const out = runPipeline('collect', dir, { now: NOW });
+  assert.deepEqual(out.collect, { files: { habr: 2, hh: 1 }, total: 3 });
+  assert.deepEqual(read(dir, FILES.raw).map(r => r.title), ['B', 'C', 'A']);
+
+  writeFileSync(join(dir, FILES.parts, 'bad.json'), JSON.stringify([{ title: 'no platform' }]));
+  assert.throws(() => runPipeline('collect', dir, { now: NOW }), /parts\/bad\.json: bad\.json\[0\]/);
+});
+
+test('enrich-apply: writes page results into matching raw records by normalized url', () => {
+  const dir = freshRun();
+  writeFileSync(join(dir, FILES.raw), JSON.stringify([
+    { platform: 'hh.ru', title: 'A', url: 'https://hh.ru/vacancy/1', full_description: null },
+    { platform: 'hh.ru', title: 'B', url: 'https://hh.ru/vacancy/2', full_description: null },
+  ]));
+  const file = join(dir, 'enr.json');
+  writeFileSync(file, cdp({
+    'https://HH.ru/vacancy/1/': { page_status: 'ok', closed: false, text: 'x'.repeat(250) },
+    'https://hh.ru/vacancy/2': { page_status: 'not_found', closed: true, text: 'short' },
+    'https://hh.ru/vacancy/9': { page_status: 'ok', text: 'y'.repeat(250) },
+  }));
+  const out = runPipeline('enrich-apply', dir, { now: NOW, input: file });
+  assert.deepEqual(out.enrichapply, { input: 3, updated: 2, unmatched: ['https://hh.ru/vacancy/9'] });
+  const [a, b] = read(dir, FILES.raw);
+  assert.deepEqual([a.page_status, a.full_description.length, a.verified_at, a.closed], ['ok', 250, NOW.toISOString(), undefined]);
+  assert.deepEqual([b.page_status, b.full_description, b.closed], ['not_found', null, true]);
+
+  writeFileSync(file, JSON.stringify({ 'https://hh.ru/vacancy/1': { page_status: 'weird' } }));
+  assert.throws(() => runPipeline('enrich-apply', dir, { now: NOW, input: file }), /page_status/);
 });
 
 test('re-running the pipeline is deterministic', () => {
