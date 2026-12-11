@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, cpSync, readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
+import { mkdtempSync, cpSync, readFileSync, writeFileSync, readdirSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runPipeline, runDataCommand, FILES, STORE } from '../scripts/pipeline.js';
+import { runPipeline, runDataCommand, FILES, STORE, PRUNE_AFTER_FINISH } from '../scripts/pipeline.js';
 import { createRun, recover, loadState, lockPath } from '../scripts/state.js';
 import { atomicWrite, readJsonl, acquireLock, releaseLock, LockError } from '../scripts/storage.js';
 import { aggregateMetrics } from '../scripts/metrics.js';
@@ -146,34 +146,39 @@ test('finish requires a report and is idempotent (no duplicate history or journa
   assert.equal(existsSync(lockPath(r.dataDir)), false, 'lock released');
 });
 
-test('re-running report after finish reopens finish; re-finish replaces this run history, keeps scan windows', () => {
+test('finish prunes intermediate artifacts; small files stay; report.md stays without a copy', () => {
+  const r = newRun();
+  mkdirSync(join(r.runDir, FILES.parts, 'tmp'), { recursive: true });
+  writeFileSync(join(r.runDir, FILES.parts, 'tmp', 'dump.json'), '{}');
+  const out = fullRun(r);
+  assert.deepEqual(out.finish.pruned, [FILES.parts, FILES.raw, FILES.normalized, FILES.opportunities, FILES.filtered]);
+  for (const f of PRUNE_AFTER_FINISH) assert.equal(existsSync(join(r.runDir, f)), false, f);
+  for (const f of ['state.json', FILES.ledger, FILES.plan, FILES.profile, FILES.applyResults, FILES.report]) assert.ok(existsSync(join(r.runDir, f)), f);
+  assert.deepEqual(loadState(r.runDir).pruned, out.finish.pruned);
+  assert.equal(loadState(r.runDir).status, 'partial');
+  assert.equal(recover(r.dataDir).next_phase, null, 'a pruned partial run is finished, not re-collected');
+  assert.equal(aggregateMetrics(r.dataDir, { now: LATER, days: 7 }).runs, 1);
+});
+
+test('finish removes report.md when the report was copied via --report', () => {
+  const r = newRun();
+  runPipeline('plan', r.runDir, { now: NOW });
+  runPipeline('all', r.runDir, { now: NOW });
+  const copy = join(r.dataDir, 'reports', '2026-12-10.md');
+  runPipeline('report', r.runDir, { now: NOW, reportPath: copy });
+  const out = runPipeline('finish', r.runDir, { now: LATER });
+  assert.ok(out.finish.pruned.includes(FILES.report));
+  assert.equal(existsSync(join(r.runDir, FILES.report)), false);
+  assert.ok(existsSync(copy));
+});
+
+test('a pruned run refuses re-evaluation and re-report; finish stays a no-op', () => {
   const r = newRun();
   fullRun(r);
-  const sourcesBefore = readFileSync(join(r.dataDir, 'sources.json'), 'utf8');
-  const apply = JSON.parse(readFileSync(join(r.runDir, FILES.applyResults), 'utf8'));
-  apply[1].cover_letter_draft = 'Updated draft';
-  writeFileSync(join(r.runDir, FILES.applyResults), JSON.stringify(apply));
-  writeFileSync(join(r.dataDir, STORE.journal), '# Run journal\n\n### 2026-12-09\n\nold entry\n' + readFileSync(join(r.dataDir, STORE.journal), 'utf8') + '\n### 2026-12-11\n\nnext entry\n');
-
-  const LATEST = new Date('2026-12-10T15:00:00Z');
-  runPipeline('report', r.runDir, { now: LATEST });
-  assert.equal(loadState(r.runDir).phases.finish.status, 'pending');
-  assert.equal(recover(r.dataDir).next_phase, 'finish');
-
-  const out = runPipeline('finish', r.runDir, { now: LATEST });
-  assert.equal(out.finish.already_finished, undefined);
-  assert.equal(readFileSync(join(r.dataDir, 'sources.json'), 'utf8').includes(LATEST.toISOString()), false, 'scan windows not moved');
-  assert.equal(JSON.parse(sourcesBefore).sources.hh.last_successful_scan_at, JSON.parse(readFileSync(join(r.dataDir, 'sources.json'), 'utf8')).sources.hh.last_successful_scan_at);
-  const apps = readJsonl(join(r.dataDir, STORE.applications)).records;
-  assert.equal(apps.length, 2);
-  assert.ok(apps.every(a => a.at === LATEST.toISOString()));
-  assert.equal(readJsonl(join(r.dataDir, STORE.vacancies)).records.filter(x => x.type === 'decision').length, 8);
-  const journal = readFileSync(join(r.dataDir, STORE.journal), 'utf8');
-  assert.equal(journal.split('### 2026-12-10\n').length, 2);
-  assert.match(journal, /### 2026-12-09\n\nold entry\n/);
-  assert.match(journal, /### 2026-12-11\n\nnext entry\n$/);
-  assert.equal(loadState(r.runDir).phases.finish.status, 'completed');
-  assert.equal(runPipeline('finish', r.runDir, { now: LATEST }).finish.already_finished, true);
+  const stateBefore = readFileSync(join(r.runDir, 'state.json'), 'utf8');
+  for (const cmd of ['all', 'evaluate', 'report', 'collect']) assert.throws(() => runPipeline(cmd, r.runDir, { now: LATER }), /pruned after finish/);
+  assert.equal(readFileSync(join(r.runDir, 'state.json'), 'utf8'), stateBefore, 'state untouched');
+  assert.equal(runPipeline('finish', r.runDir, { now: LATER }).finish.already_finished, true);
 });
 
 test('finish: history files, metrics and run status', () => {

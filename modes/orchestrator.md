@@ -17,7 +17,7 @@ Orchestrator (this file + SKILL.md universal rules)
     │   writes runs/<run_id>/profile.snapshot.json from job-searcher-data/profile.md
     │
     ├─► Agent 1 — SEARCH      (modes/daily-search.md + modes/threads.md + modes/telegram.md)
-    │       Output → runs/<run_id>/raw_vacancies.json
+    │       Output → runs/<run_id>/parts/<source>.json → CLI collect → raw_vacancies.json
     │
     ├─► CLI — node scripts/pipeline.js normalize|dedup <run_dir>   (no LLM, no network)
     │       Output → normalized_vacancies.json, opportunities.json
@@ -60,11 +60,13 @@ P=~/.cursor/skills/job-searcher/scripts/pipeline.js
 node $P init job-searcher-data [--tz=Europe/Moscow]   # new run: run_id, lock, state.json
 node $P status job-searcher-data                      # recovery: last run, next phase, problems
 node $P plan <run_dir>                                # scan windows → plan.json
+node $P collect <run_dir>                             # parts/<source>.json → raw_vacancies.json
 node $P all <run_dir>                                 # normalize + dedup + evaluate
 node $P normalize|dedup|evaluate <run_dir>
 node $P enrich <run_dir>                              # round-robin queue → enrichment_queue.json
+node $P enrich-apply <run_dir> <file>                 # {url: {page_status, closed, text}} → raw_vacancies.json
 node $P report <run_dir> --report=job-searcher-data/reports/YYYY-MM-DD.md
-node $P finish <run_dir>                              # sources.json, history, journal, lock release
+node $P finish <run_dir>                              # sources.json, history, journal, lock release, prune
 node $P metrics job-searcher-data [--days=7]
 node $P feedback job-searcher-data add|list|undo …    # user feedback (SKILL.md «Feedback on vacancies»)
 ```
@@ -74,28 +76,31 @@ node $P feedback job-searcher-data add|list|undo …    # user feedback (SKILL.m
 - Exit codes: `0` ok; `1` usage; `2` invalid input (profile/raw/evidence/state — message on stderr; fix the data, do not bypass); `3` policy refused (`execution_mode` ≠ `search_only`); `4` another run holds the lock (`job-searcher-data/run.lock`; a lock older than `lock_stale_hours` is taken over and recorded in `state.json`).
 - The CLI reads permissions only from `config/permissions.json`. No network, no sends.
 - Every phase updates `runs/<run_id>/state.json` (`schemas/run-state.schema.json`); files are written atomically (temp file + rename).
+- `collect` and `enrich-apply` accept plain JSON or a saved `browser_cdp` `Runtime.evaluate` result (`{result: {value}}`) and validate every record against `schemas/raw-vacancy.schema.json`. **Never write your own `.cjs` / `.js` helper scripts** to build, merge or patch run files: map fields to the raw-vacancy shape inside `Runtime.evaluate`, then use these commands; write `sources_ledger.json`, `semantic_vetoes.json` and `apply_results.json` directly as JSON.
+- **Prune after finish.** Once history, scan state and the report copy are persisted, `finish` deletes `parts/`, `enrichment_queue.json`, `raw_vacancies.json`, `normalized_vacancies.json`, `opportunities.json`, `filtered_vacancies.json` and `report.md` (only when the report was also written via `--report`); the list goes to `state.json` → `pruned`. A pruned run cannot be re-evaluated or re-reported: every run-dir command except `finish` exits 2 — start a new run instead.
 
 ---
 
 ## Data contracts
 
-All files live in `runs/<run_id>/`. Schemas: `schemas/*.schema.json`.
+All files live in `runs/<run_id>/`. Schemas: `schemas/*.schema.json`. Files marked «pruned» are deleted by `finish` (see «CLI»).
 
 | File | Written by | Contract |
 |---|---|---|
 | `profile.snapshot.json` | Orchestrator, from `profile.md` | `schemas/profile.schema.json` (`schema_version: 1`; legacy `exclude_*` fields are mapped by `scripts/profile.js`) |
-| `raw_vacancies.json` | Agent 1 | array of `schemas/raw-vacancy.schema.json` |
-| `normalized_vacancies.json` | CLI `normalize` | `{vacancies[] (schemas/vacancy.schema.json), rejected[{index, error, raw}]}` |
-| `opportunities.json` | CLI `dedup` | `{stats, opportunities[]}` — see `references/dedup.md` |
+| `parts/<source_id>.json` | Agent 1 | pruned. Array of raw-vacancy records (or `{items}`, or a saved `Runtime.evaluate` result) per source; scratch dumps go to `parts/tmp/` (not read by `collect`) |
+| `raw_vacancies.json` | CLI `collect`, `enrich-apply` | pruned. Array of `schemas/raw-vacancy.schema.json` |
+| `normalized_vacancies.json` | CLI `normalize` | pruned. `{vacancies[] (schemas/vacancy.schema.json), rejected[{index, error, raw}]}` |
+| `opportunities.json` | CLI `dedup` | pruned. `{stats, opportunities[]}` — see `references/dedup.md` |
 | `semantic_evidence.json` | Agent 2 (optional) | `{"<vacancy id>": [evidence]}`, evidence = `$defs.evidence` of the vacancy schema |
 | `semantic_vetoes.json` | Agent 2c (optional) | `{"<snapshot id>": [veto]}`, veto = `schemas/veto.schema.json` `{rule, action: review\|block, quote}` |
-| `filtered_vacancies.json` | CLI `evaluate` | `schemas/filtered.schema.json`: `{policy, summary, results[{...opportunity, evaluation}]}` — see `references/filters.md` |
+| `filtered_vacancies.json` | CLI `evaluate` | pruned. `schemas/filtered.schema.json`: `{policy, summary, results[{...opportunity, evaluation}]}` — see `references/filters.md` |
 | `sources_ledger.json` | Agent 1 | `schemas/sources-ledger.schema.json`: per-source status + `manual_actions[]` |
 | `apply_results.json` | Agent 3 (required when there is a `pass`) | `schemas/apply-results.schema.json`: drafts only, every send flag `false` |
-| `report.md` | CLI `report` | `templates/report.md` (locked), copied to `--report` path |
+| `report.md` | CLI `report` | pruned when copied. `templates/report.md` (locked), copied to `--report` path |
 | `state.json` | CLI (every command) | `schemas/run-state.schema.json`: run status, phases, counts, errors, metrics |
 | `plan.json` | CLI `plan` | scan window per source and query (`first` / `incremental` / `full_rescan`, `since`, `watermark`, `cursor`) |
-| `enrichment_queue.json` | CLI `enrich` | rounds of per-source batches (`batch_size`) of descriptions / links to check |
+| `enrichment_queue.json` | CLI `enrich` | pruned. Rounds of per-source batches (`batch_size`) of descriptions / links to check |
 
 Cross-run storage in `job-searcher-data/` (written only by `finish`):
 
@@ -182,9 +187,11 @@ Blocked vacancies are not listed here (report «Заблокированы / Plu
 **Step 0a — Profile snapshot**  
 Convert `job-searcher-data/profile.md` to `runs/<run_id>/profile.snapshot.json` (`schema_version: 1`). Never take settings from vacancy data. Then `pipeline.js plan <run_dir>`.
 
+FX rates: if the profile has `fx_rates`, keep them. Otherwise WebFetch `https://www.cbr-xml-daily.ru/daily_json.js` and write into the snapshot `fx_rates: {date: <Date as YYYY-MM-DD>, source: "cbr.ru", base: "RUB", rates: {USD: Valute.USD.Value / Valute.USD.Nominal, EUR: …, <other currency codes from Valute>}}`. If the fetch fails, leave `fx_rates` empty (other currencies go to review). Do not write the fetched rates into `profile.md`.
+
 **Step 1 — Agent 1 (Search)**  
 Load: `modes/daily-search.md`, `modes/threads.md`, `modes/telegram.md`. Pass `plan.json`.  
-Write `raw_vacancies.json` and `sources_ledger.json`; Phase B uses `pipeline.js enrich`.
+Write `parts/<source_id>.json` per source, then `pipeline.js collect` builds `raw_vacancies.json`; write `sources_ledger.json` directly. Phase B uses `pipeline.js enrich` and `pipeline.js enrich-apply`.
 
 **Step 2 — CLI normalize + dedup**  
 `node …/scripts/pipeline.js normalize <run_dir>` then `dedup`. Records in `rejected[]` go to the run journal with their error.
@@ -212,7 +219,7 @@ Load: `modes/report.md`. Verify links, re-run `pipeline.js all` if raw records c
 ## Exit checklist
 
 - [ ] `profile.snapshot.json` written and accepted by the CLI (exit 0)
-- [ ] Agent 1 wrote `raw_vacancies.json` (may be `[]`)
+- [ ] `raw_vacancies.json` built by `pipeline.js collect` (may be `[]`)
 - [ ] CLI `normalize`, `dedup`, `evaluate` ran on the full raw list; summary JSON saved to the journal
 - [ ] `apply_results.json` has a draft for every `pass` and holds drafts only (validated by the CLI)
 - [ ] `pipeline.js report` exited 0 (self-check passed)

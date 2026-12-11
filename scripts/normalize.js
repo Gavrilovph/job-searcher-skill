@@ -85,10 +85,10 @@ function pageStatusOf(raw) {
   return 'unchecked';
 }
 
-// Listing cards (HireHi) carry the grade as a separate «; senior;» token while the title omits it.
+// Listing cards carry the grade as a separate token («; senior;» on HireHi, «| SENIOR |» on Talnexa) while the title omits it.
 const SNIPPET_LEVELS = { intern: 'intern', junior: 'junior', middle: 'mid', senior: 'senior', lead: 'lead' };
 function seniorityFromSnippet(snippet) {
-  for (const token of String(snippet || '').split(';')) {
+  for (const token of String(snippet || '').split(/[;|]/)) {
     const level = SNIPPET_LEVELS[token.trim().toLowerCase().replace(/\+$/, '')];
     if (level) return level;
   }

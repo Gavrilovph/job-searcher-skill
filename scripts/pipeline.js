@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Offline pipeline over JSON files. No network, no external actions.
 // Data-dir commands: init | status | metrics <data_dir>; feedback <data_dir> add|undo|list
-// Run-dir commands:  plan | normalize | dedup | evaluate | all | enrich | report | finish <run_dir>
+// Run-dir commands:  plan | collect | normalize | dedup | evaluate | all | enrich | report | finish <run_dir>; enrich-apply <run_dir> <file>
 // Options: --now=ISO --report=path.md --days=N
-import { existsSync, readFileSync, appendFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, appendFileSync, realpathSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadPermissions, isAllowed, EXTERNAL_ACTIONS } from './permissions.js';
@@ -34,7 +34,11 @@ export const FILES = Object.freeze({
   ledger: 'sources_ledger.json',
   applyResults: 'apply_results.json',
   report: 'report.md',
+  parts: 'parts',
 });
+
+// Removed by finish once history, scan state and the report copy are persisted. The run can no longer be re-evaluated.
+export const PRUNE_AFTER_FINISH = Object.freeze([FILES.parts, FILES.enrichment, FILES.raw, FILES.normalized, FILES.opportunities, FILES.filtered]);
 
 export const STORE = Object.freeze({ vacancies: 'vacancies.jsonl', applications: 'applications.jsonl', feedback: 'feedback.jsonl', journal: 'run-journal.md' });
 
@@ -62,6 +66,55 @@ export function stepPlan(dir, { now, profile }) {
   const plan = { schema_version: 1, generated_at: now.toISOString(), sources: scanPlan(profile, loadSources(dataDirOf(dir)), now) };
   writeJson(dir, FILES.plan, plan);
   return { sources: plan.sources.map(s => `${s.source_id}:${s.mode}`) };
+}
+
+// Plain JSON or a saved browser_cdp Runtime.evaluate result ({result: {value}}, value may be a JSON string).
+function readPart(path) {
+  let data = JSON.parse(readFileSync(path, 'utf8').split('\n\n')[0]);
+  if (data.result && 'value' in data.result) data = data.result.value;
+  return typeof data === 'string' ? JSON.parse(data) : data;
+}
+
+// parts/<source>.json (raw-vacancy arrays, or {items}) -> raw_vacancies.json. Dumps in parts/tmp/ are not read.
+export function stepCollect(dir) {
+  const partsDir = join(dir, FILES.parts);
+  const schema = loadSchema('raw-vacancy');
+  const files = {}, raw = [];
+  for (const name of readdirSync(partsDir).filter(n => n.endsWith('.json')).sort()) {
+    const data = readPart(join(partsDir, name));
+    const records = Array.isArray(data) ? data : data.items;
+    const errors = records.flatMap((r, i) => validate(schema, r, schema, `${name}[${i}]`));
+    if (errors.length) throw new Error(`${FILES.parts}/${name}: ${errors.slice(0, 5).map(e => `${e.path} ${e.message}`).join('; ')}`);
+    files[name.replace(/\.json$/, '')] = records.length;
+    raw.push(...records);
+  }
+  writeJson(dir, FILES.raw, raw);
+  return { files, total: raw.length };
+}
+
+const MIN_DESCRIPTION_LENGTH = 200;
+const urlKey = u => u.replace(/\/+$/, '').toLowerCase();
+
+// Phase B results { "<url>": { page_status, closed, text } } -> the matching raw records.
+export function stepEnrichApply(dir, { now, input }) {
+  const byUrl = new Map(Object.entries(readPart(input)).map(([u, e]) => [urlKey(u), e]));
+  const raw = readJson(dir, FILES.raw);
+  const matched = new Set();
+  let updated = 0;
+  for (const r of raw) {
+    const key = r.url && urlKey(r.url);
+    const e = key && byUrl.get(key);
+    if (!e) continue;
+    r.page_status = e.page_status;
+    r.verified_at = now.toISOString();
+    if (e.text && e.text.length > MIN_DESCRIPTION_LENGTH) r.full_description = e.text;
+    if (e.closed) r.closed = true;
+    assertValid('raw-vacancy', r);
+    matched.add(key);
+    updated++;
+  }
+  writeJson(dir, FILES.raw, raw);
+  return { input: byUrl.size, updated, unmatched: [...byUrl.keys()].filter(k => !matched.has(k)) };
 }
 
 export function stepNormalize(dir, { now, policy }) {
@@ -181,7 +234,16 @@ export function stepFinish(dir, { now, profile }) {
   const counts = sourcesAppliedAt ? state.phases.finish.counts : { watermarks: changes.filter(c => c.watermark === 'advanced').length };
   finishPhase(dir, 'finish', { counts, now });
   completeRun(dir, { status, metrics, now });
-  return { status, watermarks: changes, metrics, profile_updates: { last_run_date: now.toISOString().slice(0, 10) } };
+  const pruned = pruneRun(dir, state.phases.report.counts.path, now);
+  return { status, watermarks: changes, metrics, pruned, profile_updates: { last_run_date: now.toISOString().slice(0, 10) } };
+}
+
+// report.md goes only when the report was also written elsewhere (--report).
+function pruneRun(dir, reportPath, now) {
+  const names = [...PRUNE_AFTER_FINISH, ...(reportPath !== join(dir, FILES.report) ? [FILES.report] : [])].filter(n => existsSync(join(dir, n)));
+  names.forEach(n => rmSync(join(dir, n), { recursive: true, force: true }));
+  updateState(dir, s => { s.pruned = names; }, now);
+  return names;
 }
 
 // Run-dir step -> manifest phase.
@@ -217,18 +279,19 @@ function closeCollect(dir, now) {
 }
 
 const RUN_STEPS = {
-  plan: [stepPlan], normalize: [stepNormalize], dedup: [stepDedup], evaluate: [stepEvaluate],
-  all: [stepNormalize, stepDedup, stepEvaluate], enrich: [stepEnrich], report: [stepReport], finish: [stepFinish],
+  plan: [stepPlan], collect: [stepCollect], normalize: [stepNormalize], dedup: [stepDedup], evaluate: [stepEvaluate],
+  all: [stepNormalize, stepDedup, stepEvaluate], enrich: [stepEnrich], 'enrich-apply': [stepEnrichApply], report: [stepReport], finish: [stepFinish],
 };
 
-export function runPipeline(command, dir, { now = new Date(), permissions, reportPath } = {}) {
+export function runPipeline(command, dir, { now = new Date(), permissions, reportPath, input } = {}) {
   if (!RUN_STEPS[command]) throw new Error(`unknown command "${command}" (expected ${[...Object.keys(RUN_STEPS), 'init', 'status', 'metrics'].join(' | ')})`);
+  if (command !== 'finish' && hasState(dir) && loadState(dir).pruned) throw new Error(`run ${dir} was pruned after finish (${loadState(dir).pruned.join(', ')}); start a new run`);
   const policy = policyOf(permissions);
   const { profile, warnings } = loadProfile(dir);
   if (hasState(dir) && command === 'plan') startPhase(dir, 'collect', now);
   if (RUN_STEPS[command][0] === stepNormalize) closeCollect(dir, now);
   const out = { command, run_dir: dir, now: now.toISOString(), policy, profile_warnings: warnings };
-  for (const step of RUN_STEPS[command]) out[step.name.replace(/^step/, '').toLowerCase()] = tracked(step, dir, { now, policy, profile, reportPath });
+  for (const step of RUN_STEPS[command]) out[step.name.replace(/^step/, '').toLowerCase()] = tracked(step, dir, { now, policy, profile, reportPath, input });
   return out;
 }
 
@@ -264,7 +327,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
   const [command, dir, ...rest] = process.argv.slice(2);
   const arg = name => rest.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
   if (!command || !dir) {
-    console.error('usage: node scripts/pipeline.js <init|status|metrics> <data_dir> | feedback <data_dir> <add|undo|list> [--type= --opportunity= --other= --company= --title= --url= --note= --id=] | <plan|normalize|dedup|evaluate|all|enrich|report|finish> <run_dir> [--now=ISO] [--report=path.md] [--days=N] [--tz=IANA]');
+    console.error('usage: node scripts/pipeline.js <init|status|metrics> <data_dir> | feedback <data_dir> <add|undo|list> [--type= --opportunity= --other= --company= --title= --url= --note= --id=] | <plan|collect|normalize|dedup|evaluate|all|enrich|report|finish> <run_dir> | enrich-apply <run_dir> <file> [--now=ISO] [--report=path.md] [--days=N] [--tz=IANA]');
     process.exit(1);
   }
   try {
@@ -272,7 +335,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     const fields = Object.fromEntries(Object.entries(FEEDBACK_ARGS).map(([a, f]) => [f, arg(a)]).filter(([, v]) => v));
     const out = DATA_COMMANDS.has(command)
       ? runDataCommand(command, resolve(dir), { now, days: arg('days') && Number(arg('days')), timeZone: arg('tz'), action: rest[0], fields })
-      : runPipeline(command, resolve(dir), { now, reportPath: arg('report') && resolve(arg('report')) });
+      : runPipeline(command, resolve(dir), { now, reportPath: arg('report') && resolve(arg('report')), input: command === 'enrich-apply' && rest[0] && resolve(rest[0]) });
     console.log(JSON.stringify(out, null, 2));
   } catch (e) {
     console.error(`${e.name}: ${e.message}`);

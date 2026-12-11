@@ -43,7 +43,7 @@ salary_floor:                      # the skill asks per run if empty
 salary_currency:                   # ISO code, e.g. RUB
 salary_period: month               # month / year
 salary_gross:                      # yes = floor is before tax, no = after; empty = not compared
-fx_rates:                          # optional, entered/confirmed by the user: {date, source, base: RUB, rates: {USD: 90.5}}; without it other currencies go to review
+fx_rates:                          # optional manual override: {date, source, base: RUB, rates: {USD: 90.5}}; empty = the run snapshot takes today's CBR rate (modes/orchestrator.md Step 0a)
 cover_letter_title_exclusions: []
 
 ## Ranking (references/filters.md «Ranking»)
