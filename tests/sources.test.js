@@ -99,3 +99,19 @@ test('enrichment queue: round-robin batches, blocked skipped, pass first, cached
   assert.equal(q.rounds[0].batches[1].items[0].decision, 'pass');
   assert.equal(q.rounds[0].batches[2].items[0].needs, 'link_check');
 });
+
+test('enrichment queue: mirrors without a resolved origin need origin first, a failed search is not repeated', () => {
+  const profile = { ...P, platforms: [{ name: 'Talnexa', domains: ['talnexa.ru'], kind: 'aggregator' }] };
+  const r = (id, snapshot) => ({
+    opportunity_id: id, source_id: 'talnexa', url: `https://talnexa.ru/jobs/${id}`, availability: { page_status: 'ok' },
+    snapshots: [{ source_id: 'talnexa', description: 'text', ...snapshot }], evaluation: { decision: 'needs_review' },
+  });
+  const results = [
+    r('new', {}),
+    r('unchecked', { origin: { url: 'https://career.habr.com/vacancies/1', page_status: 'unchecked' } }),
+    r('tried', { origin: { url: null, chain: ['https://t.me/habr_career/1'], page_status: 'unchecked' } }),
+    r('resolved', { origin: { url: 'https://career.habr.com/vacancies/2', page_status: 'ok' } }),
+  ];
+  const q = enrichmentQueue({ results }, emptySources(), profile, NOW);
+  assert.deepEqual(q.rounds[0].batches[0].items.map(i => `${i.opportunity_id}:${i.needs}`), ['new:origin', 'unchecked:origin']);
+});

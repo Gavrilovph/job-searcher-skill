@@ -95,6 +95,18 @@ function seniorityFromSnippet(snippet) {
   return null;
 }
 
+function normOrigin(origin, issues) {
+  if (!origin) return null;
+  return {
+    url: origin.url ?? null,
+    chain: origin.chain || [],
+    page_status: origin.page_status || 'unchecked',
+    closed_signal: origin.closed === true ? true : null,
+    evidence: origin.evidence ?? null,
+    verified_at: toIso(origin.verified_at, 'origin.verified_at', issues),
+  };
+}
+
 export class NormalizationError extends Error {
   constructor(index, message) {
     super(`raw[${index}]: ${message}`);
@@ -163,6 +175,8 @@ export function normalizeVacancy(raw, { now = new Date(), index = 0 } = {}) {
     contacts: raw.contacts || [],
     ats_requisition_id: raw.ats_requisition_id || null,
     canonical_url_verified: raw.canonical_url_verified === true,
+    is_aggregator: raw.is_aggregator === true,
+    origin: normOrigin(raw.origin, date_issues),
     requirements: {
       employment_type: raw.employment?.id || raw.employment_type || null,
       experience_years_min: raw.experience_years_required ?? null,

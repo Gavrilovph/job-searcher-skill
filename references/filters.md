@@ -67,11 +67,15 @@ A term present in both global and tech lists acts as global (a warning is emitte
 | salary | `salary-below-floor` (max < floor); `no-salary` when `show_no_salary: false` | range overlaps floor; open range; unknown currency/period; net vs gross; FX rate missing; hour/day/project period | min ≥ floor; no salary with `show_no_salary` ≠ false |
 | global_blockers | `employer-excluded:X` (normalised company); `blocker-global:X` anywhere in title/company/description | term only in negated sentences | none found (title-only check is incomplete) |
 | tech_blockers | `blocker-tech:X` — verified `required` evidence, title, or requirements section without optional/negation markers, or a sentence with required markers | ambiguous position; low-confidence/ambiguous evidence; unverified quote; description missing | only optional / negated / context mentions |
-| freshness | `freshness-stale`, `freshness-closed` | date invalid; date unknown; page unavailable | fresh (availability `unknown` alone is fine) |
+| freshness | `freshness-stale`; `freshness-closed` — closure signal of the page, of a mirror's origin (`origin.closed_signal`), or a closure phrase in any snapshot description («вакансия в архиве», «приём откликов завершён», «position has been filled», …) | mirror without an open origin: `origin-not-found`, `origin-unchecked`, `origin-unavailable` (incomplete); date invalid; date unknown; page unavailable | fresh (availability `unknown` alone is fine) |
 | history | `already-applied`, `dismissed-by-user` | `possible-duplicate` | new / seen before |
 | work_permit | — | vacancy requires a permit for a country not in profile | no requirement found; skip if not configured |
 | english | — | required level above profile | otherwise; skip if not configured |
 | language | `language-required:L` — a language outside `vacancy_languages` is required (title mention; level/requirement next to the name: «fluent German», «German (C1)», «fluency in English and German», «Deutschkenntnisse», «знание немецкого языка обязательно»); `vacancy-language:L` — the text is mainly in another language (script share; Latin languages by function words; an allowed language with ≥ 30 % of the dominant share passes) | — | optional mentions («is a plus», «будет плюсом», optional section), nationality («German company»), lowercase words; text too short or undetected → pass (`language-not-detected`); skip if not configured |
+
+### Mirrors (aggregator cards, reposts)
+
+A snapshot is a mirror when its source is a profile platform with `kind: aggregator`, it has `is_aggregator: true`, or `is_repost: true`. An opportunity with at least one non-mirror snapshot is judged as usual. Otherwise it needs a snapshot whose `origin.url` was checked with `page_status: ok`; without one the freshness criterion is `review` with `origin-not-found` / `origin-unchecked` / `origin-unavailable`, so a mirror is never a `pass` on the strength of the card page. A mirror's description that adds fewer than 15 words to its title, company and location (a card generated from its own fields) counts as missing. How the origin is found: `modes/daily-search.md` «Phase B: resolving the origin».
 
 ### Tech blocker position rules (deterministic fallback)
 
@@ -127,4 +131,5 @@ Phrases: «удалённо по/из России/РФ», «на террито
 - Nov 2026 #6: tech blocker in «Будет плюсом» → section + sentence markers.
 - Dec 2026: «удалённо по РФ» only in the HireHi card snippet; Angular in an inline «Требования:» of a one-line description read as optional because of a later «Будет плюсом:» → snippet in geo, inline headings, section-bounded sentences.
 - Dec 2026: HireHi title without «Senior» (grade only in the «; senior;» snippet token) passed a junior profile; `role_exclusions` and the junior check looked at the title only → `requirements.seniority` + `seniority-above-profile`.
+- Dec 2026: a Talnexa card with a generated description («В вакансии указаны удалённая работа и Москва…») was reported as open; its origin on Habr Career was archived → mirrors need an open origin, closure phrases block, template descriptions of mirrors count as missing.
 - Dec 2026 (audit P0-04): «будет плюсом, не обязательно» without headings, «не только в России», null description, unchecked salary/format/permit/English → covered by `evaluate()` and tests.

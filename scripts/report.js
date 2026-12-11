@@ -32,6 +32,7 @@ const LABELS = {
   'profile-currency-missing': 'в профиле нет валюты', 'global-blocker-negated': 'блокер упомянут с отрицанием',
   'borderline-blocker': 'пограничный блокер', 'description-missing': 'нет описания', 'checked-title-only': 'проверен только заголовок',
   'date-invalid': 'дата некорректна', 'publication-date-unknown': 'дата публикации неизвестна', 'page-unavailable': 'страница недоступна',
+  'origin-not-found': 'первоисточник не найден', 'origin-unchecked': 'первоисточник не проверен', 'origin-unavailable': 'первоисточник недоступен',
   'possible-duplicate': 'возможный дубль', 'work-permit-required': 'нужно разрешение на работу',
   'english-above-profile': 'нужен английский', 'experience-above-profile': 'требуемый опыт выше',
   'vacancy-language': 'язык вакансии', 'language-required': 'требуется язык',
@@ -56,7 +57,8 @@ const link = (text, url) => (url ? `[${cell(text).replace(/[[\]]/g, '\\$&')}](${
 const table = (head, rows) => (rows.length ? [`| ${head.join(' | ')} |`, `|${head.map(() => '---').join('|')}|`, ...rows.map(r => `| ${r.join(' | ')} |`)].join('\n') : null);
 
 const linkOf = r => {
-  const url = r.source_kind === 'telegram' ? r.tg_message_link : r.source_kind === 'threads' ? r.post_url || r.url : r.url || r.post_url || r.tg_message_link;
+  const url = r.origin?.url && r.origin.page_status === 'ok' ? r.origin.url
+    : r.source_kind === 'telegram' ? r.tg_message_link : r.source_kind === 'threads' ? r.post_url || r.url : r.url || r.post_url || r.tg_message_link;
   return url ? stripTracking(url) : null;
 };
 const PLATFORM_NAMES = { hh: 'hh.ru', threads: 'Threads', telegram: 'Telegram', linkedin: 'LinkedIn', habr: 'Хабр Карьера', getmatch: 'GetMatch', geekjob: 'GeekJob', hirify: 'Hirify' };

@@ -1,7 +1,8 @@
-import { norm, termRegex, rolePhraseRegex, sections, quote, OPTIONAL_MARKERS, NEGATION_MARKERS, REQUIRED_MARKERS } from './text.js';
+import { norm, termRegex, rolePhraseRegex, sections, quote, closedMarker, OPTIONAL_MARKERS, NEGATION_MARKERS, REQUIRED_MARKERS } from './text.js';
 import { assessFreshness } from './freshness.js';
 import { checkSalary } from './salary.js';
 import { normCompany } from './dedup.js';
+import { sourceIdOf } from './normalize.js';
 
 // Every evaluation produces exactly one result per criterion, in this order.
 export const MANDATORY_CRITERIA = Object.freeze(['experience', 'role', 'geo', 'work_format', 'salary', 'global_blockers', 'tech_blockers', 'freshness', 'history', 'work_permit', 'english', 'language']);
@@ -10,7 +11,20 @@ const res = (criterion, result, reason_code, extra = {}) => ({ criterion, result
 
 // ---------- helpers ----------
 
-export const docsOf = o => (o.snapshots?.length ? o.snapshots : [o]).map(s => ({ id: s.id, title: norm(s.title), description: s.description == null ? null : norm(s.description), snippet: s.description_snippet == null ? null : norm(s.description_snippet), evidence: s.semantic_evidence || [] }));
+// Aggregator cards may «describe» a vacancy with its card fields only («В вакансии указаны удалённая работа и Москва. Зарплата: …»).
+const TEMPLATE_MIN_WORDS = 15;
+const wordsOf = s => new Set(norm(s).toLowerCase().match(/\p{L}{3,}/gu) || []);
+const isTemplateDescription = s => {
+  const known = wordsOf(`${s.title || ''} ${s.company || ''} ${s.location || ''}`);
+  return [...wordsOf(s.description)].filter(w => !known.has(w)).length < TEMPLATE_MIN_WORDS;
+};
+
+// With a profile, a mirror's template description counts as missing.
+export const docsOf = (o, p) => {
+  const aggregators = p ? aggregatorSources(p) : new Set();
+  const descriptionOf = s => (s.description == null || (p && isMirror(s, aggregators) && isTemplateDescription(s)) ? null : norm(s.description));
+  return (o.snapshots?.length ? o.snapshots : [o]).map(s => ({ id: s.id, title: norm(s.title), description: descriptionOf(s), snippet: s.description_snippet == null ? null : norm(s.description_snippet), evidence: s.semantic_evidence || [] }));
+};
 
 const flat = s => norm(s).toLowerCase().replace(/\s+/g, ' ');
 export const quoteVerified = (d, e) => {
@@ -274,11 +288,34 @@ function techBlockers(o, p, docs) {
   return res('tech_blockers', 'pass', 'no-required-tech-blocker');
 }
 
+// Mirrors (aggregator cards, reposts) say nothing about the vacancy itself: only an open origin page does.
+const aggregatorSources = p => new Set((p.platforms || [])
+  .filter(x => typeof x === 'object' && x.kind === 'aggregator')
+  .map(x => sourceIdOf(x.domains?.[0] || x.url || x.name)));
+const isMirror = (s, aggregators) => s.is_repost || s.is_aggregator === true || aggregators.has(s.source_id);
+
+// null when some snapshot is an original or a mirror with an open origin; otherwise the review reason.
+export function originGap(o, p) {
+  const snaps = o.snapshots?.length ? o.snapshots : [o];
+  const aggregators = aggregatorSources(p);
+  if (snaps.some(s => !isMirror(s, aggregators))) return null;
+  const found = snaps.filter(s => s.origin?.url);
+  if (!found.length) return 'origin-not-found';
+  if (found.some(s => s.origin.page_status === 'ok')) return null;
+  return found.every(s => s.origin.page_status === 'unchecked') ? 'origin-unchecked' : 'origin-unavailable';
+}
+
 function freshness(o, p, now) {
   const f = assessFreshness({ ...o, published_at: o.published_at_earliest ?? o.published_at }, p, now);
   const extra = { evidence: f.reasons.join('; '), detail: f };
   if (f.availability_status === 'closed') return res('freshness', 'block', 'freshness-closed', extra);
+  for (const s of o.snapshots?.length ? o.snapshots : [o]) {
+    const closed = s.origin?.closed_signal ? s.origin.evidence || s.origin.url : closedMarker(s.description || '');
+    if (closed) return res('freshness', 'block', 'freshness-closed', { ...extra, evidence: closed, source_id: s.id });
+  }
   if (f.age_status === 'stale') return res('freshness', 'block', 'freshness-stale', extra);
+  const gap = originGap(o, p);
+  if (gap) return res('freshness', 'review', gap, { ...extra, complete: false });
   if (f.age_status === 'invalid') return res('freshness', 'review', 'date-invalid', extra);
   if (f.age_status === 'unknown') return res('freshness', 'review', 'publication-date-unknown', { ...extra, complete: false });
   if (f.availability_status === 'unavailable') return res('freshness', 'review', 'page-unavailable', extra);
@@ -462,7 +499,7 @@ function checkVetoes(docs, p, vetoes) {
 // o: an opportunity from dedupVacancies() (or a normalized vacancy). p: normalized profile (scripts/profile.js).
 // vetoes can only turn pass/needs_review into needs_review/block; they never lift a block.
 export function evaluate(o, p, now = new Date(), vetoes = []) {
-  const docs = docsOf(o);
+  const docs = docsOf(o, p);
   const criteria = [
     experience(o, p, docs), role(o, p, docs), geo(o, p, docs), workFormat(o, p, docs), salary(o, p),
     globalBlockers(o, p, docs), techBlockers(o, p, docs), freshness(o, p, now), history(o),

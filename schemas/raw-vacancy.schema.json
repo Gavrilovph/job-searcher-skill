@@ -36,6 +36,15 @@
     "contacts": { "type": ["array", "null"] },
     "ats_requisition_id": { "type": ["string", "null"] },
     "canonical_url_verified": { "type": ["boolean", "null"] },
+    "is_aggregator": { "type": ["boolean", "null"] },
+    "origin": { "type": ["object", "null"], "required": ["url"], "properties": {
+      "url": { "type": ["string", "null"] },
+      "chain": { "type": ["array", "null"], "items": { "type": "string" } },
+      "page_status": { "type": ["string", "null"], "enum": ["ok", "not_found", "error", "unchecked", null] },
+      "closed": { "type": ["boolean", "null"] },
+      "evidence": { "type": ["string", "null"] },
+      "verified_at": { "type": ["string", "number", "null"] }
+    } },
     "semantic_evidence": { "type": ["array", "null"] },
     "raw": { "type": ["object", "null"] }
   }

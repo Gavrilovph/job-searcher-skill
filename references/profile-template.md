@@ -56,7 +56,7 @@ resume_url:                        # link; inserted into letter / message drafts
 resume_hash:
 
 ## Platforms and channels
-platforms: []                      # the user's selection (authoritative): name, domains, login_confirmed: yes/no
+platforms: []                      # the user's selection (authoritative): name, domains, login_confirmed: yes/no; kind: aggregator + upstream: [domains / channels] for platforms that mirror other sources (their vacancies need an open origin); hh.ru: area_ids: {<country code>: <hh area id>}
 platform_exclusions: []            # never searched or suggested
 hh_contact_email:                  # for the HH-User-Agent header (references/hh-api-setup.md)
 telegram_channels: []              # name, link, specialization, last relevant vacancy, checked on
