@@ -33,7 +33,7 @@ Warnings (work permit, English, unknown salary period, possible duplicate…) ar
 
 ## Before running the report
 
-1. **Verify links** of `pass` / `needs_review` vacancies in the Cursor browser (`cursor-ide-browser`); write the result into the raw record (`page_status: ok | not_found | error`, `closed: true` if the page says so) and re-run `pipeline.js all`. Dead pages then show «⚠️ страница недоступна» in «Свежесть», closed ones are blocked. A HEAD 200 is not proof that a vacancy is open.
+1. **Verify links** of `pass` / `needs_review` vacancies in the Cursor browser (`cursor-ide-browser`); write the result into the raw record (`page_status: ok | not_found | error`, `closed: true` if the page says so) and re-run `pipeline.js all`. Dead pages then show «⚠️ страница недоступна» in «Свежесть», closed ones are blocked. A HEAD 200 is not proof that a vacancy is open. For mirrors (aggregator cards, reposts) the card page proves nothing: the origin must be resolved (`modes/daily-search.md` «Phase B: resolving the origin»); the report links to the origin when it is open.
 2. Hirify short URL: `https://hirify.me/jobs/[ID]`.
 3. New platforms: add the accepted ones to `job-searcher-data/profile.md` and set `added_to_profile` in the ledger before the report.
 4. If the user marks a vacancy «просмотрено, больше не присылать» — add it to the profile `history` with `state: dismissed` (legacy: `manual_reviewed`).

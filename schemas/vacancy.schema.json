@@ -43,6 +43,15 @@
     "contacts": { "type": "array", "items": { "type": "object", "required": ["type", "value"] } },
     "ats_requisition_id": { "type": ["string", "null"] },
     "canonical_url_verified": { "type": "boolean" },
+    "is_aggregator": { "type": "boolean" },
+    "origin": { "type": ["object", "null"], "required": ["url", "chain", "page_status", "closed_signal"], "properties": {
+      "url": { "type": ["string", "null"] },
+      "chain": { "type": "array", "items": { "type": "string" } },
+      "page_status": { "enum": ["ok", "not_found", "error", "unchecked"] },
+      "closed_signal": { "type": ["boolean", "null"] },
+      "evidence": { "type": ["string", "null"] },
+      "verified_at": { "type": ["string", "null"], "format": "date-time" }
+    } },
     "requirements": { "type": "object" },
     "semantic_evidence": { "type": "array", "items": { "$ref": "#/$defs/evidence" } },
     "raw": { "type": ["object", "null"] }

@@ -20,6 +20,7 @@ import { runMetrics, aggregateMetrics, journalEntry } from './metrics.js';
 import { setting } from './config.js';
 import { loadFeedback, addFeedback, activeFeedback, feedbackEffects } from './feedback.js';
 import { rankResult } from './rank.js';
+import { closedMarker } from './text.js';
 
 export const FILES = Object.freeze({
   profile: 'profile.snapshot.json',
@@ -95,7 +96,16 @@ export function stepCollect(dir) {
 const MIN_DESCRIPTION_LENGTH = 200;
 const urlKey = u => u.replace(/\/+$/, '').toLowerCase();
 
-// Phase B results { "<url>": { page_status, closed, text } } -> the matching raw records.
+// The page text decides closure too: an archived page is short and never becomes a description.
+const closedOf = e => e.closed === true || !!closedMarker(e.text || '');
+
+function originOf(e, now) {
+  const evidence = e.evidence ?? closedMarker(e.text || '');
+  return { url: e.url ?? null, chain: e.chain || [], page_status: e.page_status || 'unchecked', closed: closedOf(e), evidence, verified_at: now.toISOString() };
+}
+
+// Phase B results { "<url>": { page_status, closed, text, is_aggregator?, origin? } } -> the matching raw records.
+// origin = { url, chain, page_status, closed, evidence, text } of the primary source behind an aggregator card or repost.
 export function stepEnrichApply(dir, { now, input }) {
   const byUrl = new Map(Object.entries(readPart(input)).map(([u, e]) => [urlKey(u), e]));
   const raw = readJson(dir, FILES.raw);
@@ -108,7 +118,12 @@ export function stepEnrichApply(dir, { now, input }) {
     r.page_status = e.page_status;
     r.verified_at = now.toISOString();
     if (e.text && e.text.length > MIN_DESCRIPTION_LENGTH) r.full_description = e.text;
-    if (e.closed) r.closed = true;
+    if (closedOf(e)) r.closed = true;
+    if (e.is_aggregator) r.is_aggregator = true;
+    if (e.origin) {
+      r.origin = originOf(e.origin, now);
+      if (e.origin.text && e.origin.text.length > MIN_DESCRIPTION_LENGTH) r.full_description = e.origin.text;
+    }
     assertValid('raw-vacancy', r);
     matched.add(key);
     updated++;

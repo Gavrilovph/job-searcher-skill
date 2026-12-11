@@ -34,10 +34,51 @@ In the run of 2026-11-11 only hh.ru was searched. The previous instructions said
 **Run order rules (mandatory):**
 1. **Phase A first.** Threads is swept first (the fastest source, `modes/threads.md`), then the platforms. Sweep every mandatory source before deep work on any of them. In Phase A read only list/search pages (titles, companies, links, dates, salary shown in the list) within the freshness threshold and the pagination rules of Step 2a; do **not** read descriptions and do **not** apply yet.
 2. **One source never blocks the others.** A source that returned many results or pages does not end the run and does not delay the next source. A source that is unreachable, asks for a login or shows a captcha gets its ledger row, and the run continues with the next source.
-3. **Safe prefilter, then round-robin enrichment in Phase B.** During Phase A write each source's list-level records (`full_description: null`) to `runs/<run_id>/parts/<source_id>.json` — map fields to the raw-vacancy shape inside `Runtime.evaluate`, keep scratch dumps in `parts/tmp/`. After Phase A run `pipeline.js collect <run_dir>` (builds and validates `raw_vacancies.json`) and `pipeline.js all`. A block decided without a description (title, experience, role, freshness, history, list salary) is final — do not open those pages. Run `pipeline.js enrich <run_dir>`: `enrichment_queue.json` lists, round by round, batches of `batch_size` (20) per source — descriptions to open (`needs: description`) and links to verify (`needs: link_check`); links verified within `link_check_ttl_hours` are already skipped (cache in `sources.json`). Work through the rounds in order so that a platform with hundreds of candidates cannot push out the others. Save each round's results as `{"<url>": {page_status, closed, text}}` to `parts/tmp/` and run `pipeline.js enrich-apply <run_dir> <file>` — it writes `full_description`, `page_status`, `closed` and `verified_at` into the matching raw records; then run `pipeline.js all` again. Never write your own `.cjs` / `.js` scripts to build, merge or patch run files; `sources_ledger.json` and `semantic_vetoes.json` are written directly as JSON.
+3. **Safe prefilter, then round-robin enrichment in Phase B.** During Phase A write each source's list-level records (`full_description: null`) to `runs/<run_id>/parts/<source_id>.json` — map fields to the raw-vacancy shape inside `Runtime.evaluate`, keep scratch dumps in `parts/tmp/`. After Phase A run `pipeline.js collect <run_dir>` (builds and validates `raw_vacancies.json`) and `pipeline.js all`. A block decided without a description (title, experience, role, freshness, history, list salary) is final — do not open those pages. Run `pipeline.js enrich <run_dir>`: `enrichment_queue.json` lists, round by round, batches of `batch_size` (20) per source — origins to resolve for mirrors (`needs: origin`, «Phase B: resolving the origin»), descriptions to open (`needs: description`) and links to verify (`needs: link_check`); links verified within `link_check_ttl_hours` are already skipped (cache in `sources.json`). Work through the rounds in order so that a platform with hundreds of candidates cannot push out the others. Save each round's results as `{"<url>": {page_status, closed, text, origin?}}` to `parts/tmp/` and run `pipeline.js enrich-apply <run_dir> <file>` — it writes `full_description`, `page_status`, `closed`, `origin` and `verified_at` into the matching raw records (`text` = the vacancy body only, without site navigation); then run `pipeline.js all` again. Never write your own `.cjs` / `.js` scripts to build, merge or patch run files; `sources_ledger.json` and `semantic_vetoes.json` are written directly as JSON.
+3a. **Mirrors need their origin** — see «Phase B: resolving the origin» below.
 4. **Use the pacing waits.** Waits required by «Pacing» below are working time: while waiting on one platform, process the next source or batch. Never run vacancy pages of the same platform in parallel.
 5. **No unfinished ledger.** Before the report every ledger row has one of the final statuses; «не начат» rows are processed first or become «не проверен» with a confirmed reason.
 6. **No assumption about limits.** Do not shorten the run because it «has been long»; continue until all ledger rows are final and all candidates are processed, or a confirmed reason stops a specific source.
+
+### Phase B: resolving the origin (`needs: origin`)
+
+**Why.** An aggregator card or a repost proves only that someone copied the vacancy once. Case of 2026-12-10: a Talnexa card («актуальна, 6 дн.») had no description of its own; its «Откликнуться» led to a Habr Career digest post in Telegram, and the Habr vacancy behind it was already in the archive. The card page was reachable, so the vacancy was reported as open.
+
+**Mirror** = a record from a profile platform with `kind: aggregator`, a record with `is_aggregator: true`, or a repost (`is_repost: true`). The CLI never gives a mirror `pass` unless one of its snapshots has an origin page that was checked and is open (`references/filters.md`, freshness). Closed origin → blocked as closed; no origin → `needs_review` «первоисточник не найден».
+
+**Goal, not a fixed route.** For every `needs: origin` item find the page where the employer or recruiter actually published this vacancy and find out whether it is still open. Sites differ: choose the route yourself among the read-only moves below.
+
+Read-only moves:
+- read the target of «Откликнуться» / «Apply» / «Источник» / «Оригинал» links from the snapshot or `Runtime.evaluate` (`href`, `data-*`, `onclick` URL) — **never click them**: on aggregators the button may spend a quota (Talnexa: «Без входа осталось N откликов») or submit a response;
+- open that target with `browser_navigate` / WebFetch; short links and redirects (`u.habr.com/…`) are followed by navigating;
+- in a Telegram post or digest find the link next to the same title and company and follow it;
+- no link at all → search the title + company on the platforms of the profile and on the web (WebSearch), and accept a hit only when title, company and at least one of salary / location / date match.
+
+Limits: at most 4 hops per item; pacing applies per platform; a login wall, captcha or registration form ends the search for that item (never sign in, never register).
+
+**What counts as the origin:** the vacancy page itself — employer career page, ATS (Greenhouse, Lever, Huntflow, Workable, …), a job board page (hh.ru, Хабр Карьера, GetMatch, …), or the original post with the recruiter's contact. A digest post that lists several vacancies is a hop, not an origin.
+
+**Result.** Add `origin` to the item in the enrichment results file (`enrich-apply`):
+
+```json
+"https://talnexa.ru/jobs/ce07f2f-frontend-developer": {
+  "page_status": "ok", "text": "…",
+  "origin": {
+    "url": "https://career.habr.com/vacancies/1000000000",
+    "chain": ["https://t.me/habr_career/76486"],
+    "page_status": "ok | not_found | error | unchecked",
+    "closed": true,
+    "evidence": "Вакансия в архиве",
+    "text": "vacancy body only: no menus, footers, cookie banners"
+  }
+}
+```
+
+- `chain` — the intermediate pages in order, without the card and the origin.
+- `closed: true` when the origin page says the vacancy is closed / archived / filled in any wording; `evidence` — that sentence copied verbatim. The CLI also detects known closure phrases in `text`.
+- `text` of the origin replaces the card's description (the card text is often generated from its fields only).
+- Origin not found → `"origin": {"url": null, "chain": [<pages tried>]}`; the item is not queued again in this run. Never invent an origin URL.
+- A platform not marked as aggregator that turns out to be a mirror (cards without own description, apply leads to another site) → add `"is_aggregator": true` to its items, re-run `pipeline.js all` + `enrich`, and propose `kind: aggregator` for it (Step 2c «Aggregators»).
 
 ### Pacing (captcha-risk minimisation — mandatory)
 
@@ -129,6 +170,12 @@ For each newly found platform:
 - If relevant vacancies found → **do NOT apply** (the user is not registered there). Add them to `raw_vacancies.json` like everything else and mark the source `new_platform: true` in `sources_ledger.json`; the CLI report puts its non-blocked vacancies into «Новые платформы — результаты поиска». Also propose adding the platform to the saved list.
 - If no relevant results → note in report as "проверили, подходящих нет" and skip next time
 
+**Aggregators (new and known platforms, every full discovery).** While checking a platform, open 2–3 of its vacancy pages and find out whether it publishes vacancies itself or mirrors other sources: cards without an own description, apply links leading to Telegram channels or other boards, the same vacancies seen earlier elsewhere. For a mirror:
+- record its upstream sources (domains / channels the apply links lead to) and propose for its profile entry `kind: aggregator, upstream: [...]`;
+- if **every** upstream is already in the profile (`platforms`, `telegram_channels`) — add to «Что сделать вручную»: «[Platform] дублирует [upstream] — убрать из профиля?»;
+- if an upstream is missing — propose adding it as a direct source (it is fresher and has full descriptions) instead of, or besides, the aggregator.
+Change the profile only after the user says yes. Until then the vacancies of an unmarked mirror are sent through «Phase B: resolving the origin» with `is_aggregator: true`.
+
 Report new platforms found in a dedicated section: **"🆕 Новые платформы — результаты поиска"** — list each with the number of relevant vacancies found (or zero).
 
 **Registered vs not registered:** a platform counts as registered only if the profile marks a confirmed login for it (see `modes/profiling.md`, platform onboarding). Everything else is search-only (Universal rule 9). The user registers manually; after that she tells the skill, the platform is marked as registered and from the next run its login-only listings are searched too. Registration never enables sending in Stage 1.
@@ -156,6 +203,8 @@ Store the contact email in `profile.hh_contact_email`. See `references/hh-api-se
 const kws = profile.keywords.map(k => encodeURIComponent(k)).join('+OR+');
 const url = `https://hh.ru/search/vacancy?text=NAME%3A(${kws})&work_format=REMOTE`;
 ```
+
+**Region (area):** for office/hybrid search in the user's country take the hh `area` id from the profile's hh entry `area_ids` (`{<country code>: <id>}`). Never guess the id: if `area_ids` is missing, look it up in `https://api.hh.ru/areas/countries` and propose saving it to the profile. Example: Armenia = 13 (28 is Georgia).
 
 **Salary:** do not judge salaries yourself. Copy what the page states into the raw record: `salary_min`, `salary_max` (as numbers; open bounds stay `null`), `salary_currency` as shown (`RUR` is fine), `salary_period` (hh `mode`: MONTH → `month`, YEAR → `year`, HOUR → `hour`, …) and `salary_gross` if stated. The CLI (`scripts/salary.js`) compares with the floor only in a comparable currency and period; there are no built-in exchange rates — conversion uses only `fx_rates` (with date and source) from the run snapshot (profile override or today's CBR rate), otherwise the vacancy goes to review. Do not use a server-side salary filter that hides vacancies without a salary when `show_no_salary` is not `false`.
 
@@ -209,7 +258,7 @@ Trigger: user says "update resume", "I added a certificate", "upload new PDF" �
   "where to find [profession] jobs [year]"
   ```
   — search in BOTH the user's language and English; use profession keywords from profile
-- For each new platform found: open it, check if relevant vacancies exist, verify language requirement compatibility, check if work permit is required for listed vacancies
+- For each new platform found: open it, check if relevant vacancies exist, verify language requirement compatibility, check if work permit is required for listed vacancies, and whether it is an aggregator (Step 2c «Aggregators»)
 - Update saved platform list in profile
 - Include as separate block in next report: «Источники обновлены: добавлено N, удалено N, проверено N»
 
@@ -229,6 +278,7 @@ Trigger: user says "update resume", "I added a certificate", "upload new PDF" �
 - [ ] Browser fallback was used for any source that returned ERR_CONNECTION_RESET, 403, or timeout on WebFetch
 - [ ] All hh.ru API requests in this run included the `HH-User-Agent` header with the value from `profile.hh_contact_email` (see `references/hh-api-setup.md`)
 - [ ] No record was dropped because of history or your own judgement — the CLI decides
+- [ ] Every `needs: origin` item has an `origin` result (found, closed, or `url: null` with the pages tried); no apply button was clicked to find it
 - [ ] `raw_vacancies.json` (via `pipeline.js collect`) and `sources_ledger.json` are written to `runs/<run_id>/`
 
 If any check fails → fix it before handing off. If a source is genuinely unreachable after all fallbacks, mark it «недоступен» with evidence and continue.

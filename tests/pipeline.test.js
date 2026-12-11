@@ -169,6 +169,26 @@ test('enrich-apply: writes page results into matching raw records by normalized 
   assert.throws(() => runPipeline('enrich-apply', dir, { now: NOW, input: file }), /page_status/);
 });
 
+test('enrich-apply: origin of a mirror, closure markers in page text, origin text as description', () => {
+  const dir = freshRun();
+  writeFileSync(join(dir, FILES.raw), JSON.stringify([
+    { platform: 'Talnexa', title: 'A', url: 'https://talnexa.ru/jobs/1', full_description: null },
+    { platform: 'Talnexa', title: 'B', url: 'https://talnexa.ru/jobs/2', full_description: null },
+    { platform: 'habr', title: 'C', url: 'https://career.habr.com/vacancies/3', full_description: null },
+  ]));
+  const file = join(dir, 'enr.json');
+  writeFileSync(file, JSON.stringify({
+    'https://talnexa.ru/jobs/1': { page_status: 'ok', text: 'card', origin: { url: 'https://career.habr.com/vacancies/1', chain: ['https://t.me/habr_career/76486'], page_status: 'ok', text: 'Вакансия в архиве. Работодатель перенес эту вакансию в архив.' } },
+    'https://talnexa.ru/jobs/2': { page_status: 'ok', text: 'card', origin: { url: 'https://career.habr.com/vacancies/2', page_status: 'ok', text: 'z'.repeat(250) } },
+    'https://career.habr.com/vacancies/3': { page_status: 'ok', text: 'Вакансия в архиве' },
+  }));
+  runPipeline('enrich-apply', dir, { now: NOW, input: file });
+  const [a, b, c] = read(dir, FILES.raw);
+  assert.deepEqual([a.origin.closed, a.origin.evidence.includes('Вакансия в архиве'), a.origin.chain.length, a.full_description], [true, true, 1, null]);
+  assert.deepEqual([b.origin.closed, b.origin.verified_at, b.full_description.length], [false, NOW.toISOString(), 250]);
+  assert.equal(c.closed, true);
+});
+
 test('re-running the pipeline is deterministic', () => {
   const a = freshRun(), b = freshRun();
   runPipeline('all', a, { now: NOW });

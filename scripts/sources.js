@@ -4,6 +4,7 @@ import { loadSchema, validate, ValidationError } from './validate.js';
 import { readJson, writeJson, sha256 } from './storage.js';
 import { setting } from './config.js';
 import { sourceIdOf } from './normalize.js';
+import { originGap } from './filter.js';
 
 export const sourcesPath = dataDir => join(dataDir, 'sources.json');
 const DAY = 864e5;
@@ -128,8 +129,11 @@ export function enrichmentQueue(filtered, sources, profile, now) {
     const needsDescription = r.snapshots.every(s => s.description == null);
     const cached = cachedLink(sources, url, profile, now);
     const needsLinkCheck = r.availability.page_status === 'unchecked' && !cached;
-    if (!needsDescription && !needsLinkCheck) continue;
-    const item = { opportunity_id: r.opportunity_id, url, needs: needsDescription ? 'description' : 'link_check', decision: r.evaluation.decision, cached_link: cached };
+    const gap = originGap(r, profile);
+    const needsOrigin = gap === 'origin-unchecked' || (gap === 'origin-not-found' && r.snapshots.every(s => !s.origin));
+    if (!needsOrigin && !needsDescription && !needsLinkCheck) continue;
+    const needs = needsOrigin ? 'origin' : needsDescription ? 'description' : 'link_check';
+    const item = { opportunity_id: r.opportunity_id, url, needs, decision: r.evaluation.decision, cached_link: cached };
     if (!groups.has(r.source_id)) groups.set(r.source_id, []);
     groups.get(r.source_id).push(item);
   }

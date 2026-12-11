@@ -314,6 +314,44 @@ test('veto: a quote from the listing snippet is verified', () => {
   assert.equal(r.blocked_reason, 'veto:experience_level');
 });
 
+// ---------- mirrors: aggregator cards and reposts need an open origin ----------
+
+const MIRROR_PROFILE = normalizeProfile({ ...AUDIT, job_title: 'frontend developer', platforms: [{ name: 'Talnexa', domains: ['talnexa.ru'], kind: 'aggregator' }] }).profile;
+const FULL_TEXT = 'Ищем разработчика интерфейсов в продуктовую команду. Задачи: развитие личного кабинета, новые экраны, код-ревью, покрытие тестами, работа с дизайнерами и аналитиками. Мы предлагаем гибкий график и обучение.';
+const mirror = (over = {}) => vacancy('Frontend Developer', FULL_TEXT, { source_id: 'talnexa', work_format: 'remote', ...over });
+const ORIGIN_OK = { url: 'https://career.habr.com/vacancies/1', chain: ['https://t.me/habr_career/76486'], page_status: 'ok', closed_signal: null, evidence: null };
+
+test('mirror: aggregator card or repost without an origin is never a pass', () => {
+  for (const v of [mirror(), mirror({ source_id: 'other', is_aggregator: true }), mirror({ source_id: 'telegram', is_repost: true })]) {
+    const r = evaluate(v, MIRROR_PROFILE, NOW);
+    assert.equal(r.decision, 'needs_review');
+    assert.ok(r.review_reasons.includes('origin-not-found'));
+  }
+  assert.equal(evaluate(mirror({ source_id: 'habr' }), MIRROR_PROFILE, NOW).decision, 'pass');
+});
+
+test('mirror: open origin passes, unchecked or dead origin is reviewed, closed origin blocks', () => {
+  assert.equal(evaluate(mirror({ origin: ORIGIN_OK }), MIRROR_PROFILE, NOW).decision, 'pass');
+  assert.ok(evaluate(mirror({ origin: { ...ORIGIN_OK, page_status: 'unchecked' } }), MIRROR_PROFILE, NOW).review_reasons.includes('origin-unchecked'));
+  assert.ok(evaluate(mirror({ origin: { ...ORIGIN_OK, page_status: 'not_found' } }), MIRROR_PROFILE, NOW).review_reasons.includes('origin-unavailable'));
+  const closed = evaluate(mirror({ origin: { ...ORIGIN_OK, closed_signal: true, evidence: 'Вакансия в архиве' } }), MIRROR_PROFILE, NOW);
+  assert.deepEqual([closed.decision, closed.blocked_reason, crit(closed, 'freshness').evidence], ['block', 'freshness-closed', 'Вакансия в архиве']);
+});
+
+test('mirror: a template description from card fields counts as missing', () => {
+  const v = mirror({ origin: ORIGIN_OK, location: 'Удалённо · Москва', description: 'В вакансии указаны удалённая работа и Москва. Зарплата: 250 000–265 000 ₽.' });
+  const r = evaluate(v, MIRROR_PROFILE, NOW);
+  assert.equal(r.decision, 'needs_review');
+  assert.equal(crit(r, 'tech_blockers').reason_code, 'description-missing');
+});
+
+test('closure stated in the text blocks any vacancy', () => {
+  for (const text of [`${FULL_TEXT} UPD: вакансия закрыта.`, `${FULL_TEXT} Приём откликов завершён.`, `${FULL_TEXT} This position has been filled.`]) {
+    const r = evaluate(vacancy('Frontend Developer', text, { work_format: 'remote' }), MIRROR_PROFILE, NOW);
+    assert.equal(r.blocked_reason, 'freshness-closed', text);
+  }
+});
+
 test('employer exclusion matches across legal forms', () => {
   const p = normalizeProfile({ ...AUDIT, employer_exclusions: ['Рога и Копыта'] }).profile;
   const r = evaluate(vacancy('Системный аналитик', 'Описание.', { work_format: 'remote', company: 'ООО «Рога и Копыта»' }), p, NOW);

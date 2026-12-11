@@ -52,3 +52,13 @@ export const quote = (text, index, len) => {
   const start = Math.max(0, index - 60), end = Math.min(text.length, index + len + 60);
   return (start > 0 ? '…' : '') + text.slice(start, end).replace(/\s+/g, ' ').trim() + (end < text.length ? '…' : '');
 };
+
+// Explicit closure statements of a vacancy page or post (text after norm(): «е» instead of «ё»).
+const CLOSED_MARKERS = /вакансия\s+(?:в\s+архиве|закрыта|неактуальна|больше\s+не\s+актуальна|снята\s+с\s+публикации)|перенес\p{L}*\s+(?:эту\s+)?вакансию\s+в\s+архив|прием\s+откликов\s+(?:закрыт|завершен|остановлен|приостановлен)|позиция\s+(?:уже\s+)?закрыта|набор\s+закрыт|this\s+(?:job|position|vacancy)\s+(?:is\s+no\s+longer\s+available|is\s+closed|has\s+been\s+filled|has\s+expired)|no\s+longer\s+accepting\s+applications|job\s+(?:posting\s+)?has\s+expired/iu;
+
+// Quote of the closure statement, or null.
+export const closedMarker = text => {
+  const t = norm(text);
+  const m = CLOSED_MARKERS.exec(t);
+  return m ? quote(t, m.index, m[0].length) : null;
+};
