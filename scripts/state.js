@@ -162,7 +162,7 @@ export function recover(dataDir) {
         const supplied = existsSync(file) ? assertValid(name === 'assess' ? 'assessments' : 'apply-results', readJson(file)) : null;
         const entries = name === 'assess' ? supplied?.assessments : supplied;
         if (needed.every(o => entries?.some(a => a.opportunity_id === o.opportunity_id &&
-          (name === 'assess' ? a.input_hash === o.input_hash : a.cover_letter_draft?.trim())))) continue;
+          (name === 'assess' ? a.input_hash === o.input_hash : a.draft_hash === o.draft_hash && a.cover_letter_draft?.trim())))) continue;
       } catch (e) { problems.push(e.message); }
     }
     const issues = p.status === 'completed' ? artifactProblems(runDir, name) : [];

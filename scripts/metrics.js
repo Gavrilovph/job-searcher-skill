@@ -3,13 +3,15 @@ import { join } from 'node:path';
 import { readJson } from './storage.js';
 import { runsDir, statePath } from './state.js';
 
+import { pageUrl } from './normalize.js';
+import { normUrl } from './dedup.js';
 import { STATUS_RU } from './config.js';
 const count = (list, key) => list.reduce((acc, x) => ({ ...acc, [key(x)]: (acc[key(x)] || 0) + 1 }), {});
 
 // Attribution: an opportunity counts once, for its representative source; other sources it was
 // seen in are reported separately (also_seen), so totals are never inflated.
-export function runMetrics({ normalized, opportunities, filtered, ledger, applyResults = [], state, now }) {
-  const bySource = {};
+export function runMetrics({ plan = [], normalized, opportunities, filtered, ledger, applyResults = [], state, now }) {
+  const bySource = Object.create(null);
   for (const s of ledger.sources) bySource[s.source_id] = { status: s.status, pages: s.pages ?? null, found: s.found ?? null, opportunities: 0, pass: 0, needs_review: 0, block: 0, also_seen: 0 };
   for (const r of filtered.results) {
     const m = bySource[r.source_id] ||= { status: null, pages: null, found: null, opportunities: 0, pass: 0, needs_review: 0, block: 0, also_seen: 0 };
@@ -17,9 +19,26 @@ export function runMetrics({ normalized, opportunities, filtered, ledger, applyR
     m[r.evaluation.decision]++;
     for (const other of new Set((r.seen_in || []).map(x => x.source_id).filter(id => id !== r.source_id))) (bySource[other] ||= { status: null, pages: null, found: null, opportunities: 0, pass: 0, needs_review: 0, block: 0, also_seen: 0 }).also_seen++;
   }
+  const planned = plan.filter(p => p.mode !== 'not_scheduled');
+  const tasks = planned.flatMap(p => {
+    const row = ledger.sources.find(s => s.source_id === p.source_id);
+    return p.queries?.length ? p.queries.map(q => !!row?.pages && row.found != null && row.queries?.find(r => r.key === q.key)?.status === 'checked')
+      : [row?.status === 'checked'];
+  });
+  const uniqueLinks = check => new Set(normalized.vacancies.filter(check).map(v => normUrl(pageUrl(v))).filter(Boolean)).size;
   const raw = normalized.vacancies.length + normalized.rejected.length;
   return {
     raw,
+    planned_tasks: tasks.length, checked_tasks: tasks.filter(Boolean).length,
+    listing_pages: ledger.sources.reduce((n, s) => n + (s.pages || 0), 0),
+    enriched_urls: uniqueLinks(v => v.enrichment_attempted),
+    cached_urls: uniqueLinks(v => v.link_cache_hit),
+    origins: new Set(normalized.vacancies.map(v => normUrl(v.origin?.url)).filter(Boolean)).size,
+    new_opportunities: filtered.results.filter(r => !r.seen_before).length,
+    unassessed: filtered.summary.unassessed || 0,
+    review_reasons: filtered.summary.review_reasons || {},
+    phase_seconds: Object.fromEntries(Object.entries(state.phases).filter(([, p]) => p.started_at && p.finished_at)
+      .map(([k, p]) => [k, (Date.parse(p.finished_at) - Date.parse(p.started_at)) / 1000])),
     normalized: normalized.vacancies.length,
     rejected: normalized.rejected.length,
     unique_records: opportunities.stats.unique_records,
@@ -59,6 +78,8 @@ export function aggregateMetrics(dataDir, { now = new Date(), days = 7 } = {}) {
   return {
     from: from.toISOString(), to: now.toISOString(), runs: runs.length,
     runs_by_status: count(runs, s => s.status),
+    planned_tasks: sum('planned_tasks'), checked_tasks: sum('checked_tasks'), enriched_urls: sum('enriched_urls'), cached_urls: sum('cached_urls'),
+    new_opportunities: sum('new_opportunities'), origins: sum('origins'), unassessed: sum('unassessed'), listing_pages: sum('listing_pages'),
     raw, opportunities: sum('opportunities'), pass: sum('pass'), needs_review: sum('needs_review'), block: sum('block'),
     duplicate_share: raw ? +(sum('duplicates') / raw).toFixed(3) : null,
     avg_elapsed_seconds: runs.length ? Math.round(sum('elapsed_seconds') / runs.length) : null,
@@ -78,6 +99,8 @@ export function journalEntry({ state, ledger, metrics, profile, timeZone = 'UTC'
     ['Старт – конец', `${fmt(state.created_at)} – ${fmt(state.updated_at)} (${timeZone}), ${Math.round(metrics.elapsed_seconds / 60)} мин`],
     ['Реестр источников', ledger.sources.map(s => `${s.name}: ${STATUS_RU[s.status]}${s.found != null ? `, найдено ${s.found}` : ''}${s.reason ? ` (${s.reason})` : ''}`).join('; ') || '—'],
     ['По площадкам', Object.entries(metrics.sources).map(([id, m]) => `${id}: ${m.opportunities} уник., ${m.pass} подходят, ${m.needs_review} на проверку, ${m.block} блок.`).join('; ') || '—'],
+    ['Покрытие', `задачи ${metrics.checked_tasks}/${metrics.planned_tasks}, страниц выдачи ${metrics.listing_pages}, обогащено URL ${metrics.enriched_urls}, из кеша ${metrics.cached_urls}, оригиналов ${metrics.origins}`],
+    ['Качество', `новых ${metrics.new_opportunities}, без подтверждённой оценки ${metrics.unassessed}`],
     ['Воронка', `сырых ${metrics.raw} → отклонено ${metrics.rejected} → уникальных ${metrics.opportunities} (дублей ${metrics.duplicates}, возможных дублей ${metrics.possible_duplicate_pairs})`],
     ['Действия', `Stage 1: отправлено 0; черновиков ${metrics.drafts}; ручных ${metrics.pass + metrics.needs_review}`],
     ['Итоги', `подходят ${metrics.pass}; на проверку ${metrics.needs_review}; заблокировано ${metrics.block}`],
@@ -85,5 +108,5 @@ export function journalEntry({ state, ledger, metrics, profile, timeZone = 'UTC'
     ['Неполные источники', metrics.sources_incomplete.join(', ') || '—'],
     ['Следующая полная проверка', nextFull],
   ];
-  return [`### ${state.run_id}`, '', '| Поле | Значение |', '|---|---|', ...rows.map(([k, v]) => `| ${k} | ${String(v).replace(/\|/g, '\\|')} |`), ''].join('\n');
+  return [`### ${state.run_id}`, '', '| Поле | Значение |', '|---|---|', ...rows.map(([k, v]) => `| ${k} | ${String(v).replace(/[\r\n]+/g, ' ').replace(/</g, '&lt;').replace(/\[/g, '&#91;').replace(/\|/g, '\\|')} |`), ''].join('\n');
 }

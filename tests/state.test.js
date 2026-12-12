@@ -287,3 +287,12 @@ test('same-day export is unique, restricted to reports and checked before cleanu
   assert.throws(() => runPipeline('finish', b.runDir, { now: LATER }), /report copy/);
   assert.ok(existsSync(join(b.runDir, FILES.raw)));
 });
+
+test('metrics distinguish coverage, fresh results, missing assessments and known links', () => {
+  const a = newRun();
+  const metrics = fullRun(a).finish.metrics;
+  assert.deepEqual([metrics.planned_tasks, metrics.checked_tasks, metrics.unassessed, metrics.new_opportunities], [13, 8, 0, 7]);
+  const next = fullRun(newRun(a.dataDir)).finish.metrics;
+  assert.equal(next.new_opportunities, 4);
+  assert.ok(Object.hasOwn(next.phase_seconds, 'evaluate'));
+});

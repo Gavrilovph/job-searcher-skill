@@ -6,7 +6,8 @@
     "tg_hr_message_sent": false,
     "applied_at": null,
     "cover_letter_draft": "Здравствуйте! ...",
-    "notes": "Stage 1: drafts only"
+    "notes": "Stage 1: drafts only",
+    "draft_hash": "37ff7ee4d09abe7e45f2e6df33df5f2d71a3ed7c1f22e82c7bf975a98220098f"
   },
   {
     "opportunity_id": "src:threads:C1abcXYZ",
@@ -15,6 +16,7 @@
     "tg_hr_message_sent": false,
     "applied_at": null,
     "cover_letter_draft": "Hello, team!\nI am a product analyst.",
-    "notes": "Stage 1: drafts only"
+    "notes": "Stage 1: drafts only",
+    "draft_hash": "433eba17309268e79ab65fc9102be54c367b9e6d996f86a98eebd606f76ea640"
   }
 ]

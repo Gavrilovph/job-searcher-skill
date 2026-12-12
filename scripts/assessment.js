@@ -5,7 +5,7 @@ import { norm, termRegex } from './text.js';
 // Generated timestamps and feedback history do not change the meaning of a job.
 export function assessmentHash(o, profile) {
   const { history, last_run_date, last_full_discovery_date, ...settings } = profile;
-  const snapshots = (o.snapshots || [o]).map(({ discovered_at, verified_at, raw, ...s }) => s);
+  const snapshots = (o.snapshots || [o]).map(({ discovered_at, verified_at, link_cache_hit, raw, ...s }) => s);
   return sha256(JSON.stringify({ settings, snapshots }));
 }
 

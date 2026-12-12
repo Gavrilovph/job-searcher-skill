@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { assertValid } from './validate.js';
+import { safeUrl } from './normalize.js';
 import { setting, STATUS_RU } from './config.js';
 import { AGE_LABELS_RU, AVAILABILITY_LABELS_RU } from './freshness.js';
 import { stripTracking } from './dedup.js';
@@ -56,12 +57,18 @@ const reasonOf = (r, code) => {
     ? labelOf(code) + ' — «' + c.evidence + '»' : labelOf(code);
 };
 
-const cell = s => String(s ?? '—').replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim() || '—';
-const link = (text, url) => (url ? `[${cell(text).replace(/[[\]]/g, '\\$&')}](${url})` : cell(text));
+const escapeText = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/\\/g, '&#92;').replace(/\[/g, '&#91;').replace(/\]/g, '&#93;').replace(/[*~\x60]/g, c => '&#' + c.charCodeAt(0) + ';');
+const cell = s => escapeText(s ?? '—').replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim() || '—';
+const link = (text, url) => {
+  if (!url) return cell(text);
+  if (!safeUrl(url)) throw new Error('invalid HTTPS URL');
+  return '[' + cell(text) + '](' + url.replace(/[()|]/g, c => '%' + c.charCodeAt(0).toString(16)) + ')';
+};
 const table = (head, rows) => (rows.length ? [`| ${head.join(' | ')} |`, `|${head.map(() => '---').join('|')}|`, ...rows.map(r => `| ${r.join(' | ')} |`)].join('\n') : null);
 
 const linkOf = r => {
-  const url = r.source_kind === 'telegram' ? r.tg_message_link : r.origin?.url && r.origin.page_status === 'ok' ? r.origin.url
+  const url = r.source_kind === 'telegram' ? r.tg_message_link : r.origin?.url && !r.origin.closed_signal && r.origin.page_status === 'ok' ? r.origin.url
     : r.source_kind === 'threads' ? r.post_url || r.url : r.url || r.post_url || r.tg_message_link;
   return url ? stripTracking(url) : null;
 };
@@ -84,17 +91,19 @@ function howToApply(r, letterNo) {
   const contacts = (r.contacts || []).map(c => (typeof c === 'string' ? c : c.value || c.handle)).filter(Boolean);
   if (contacts.length) parts.push(cell(`контакт: ${contacts.join(', ')}`));
   if (r.source_kind === 'telegram' && r.origin?.url && r.origin.page_status === 'ok' && !r.origin.closed_signal) parts.push(link('первоисточник', stripTracking(r.origin.url)));
+  if (!contacts.length && r.response_route === 'page') parts.push('через страницу вакансии');
   if (letterNo) parts.push(`[письмо ↓${letterNo}](#${letterAnchor(letterNo)})`);
   if (r.seen_before) parts.push(cell('👁 уже встречалась'));
   if (r.evaluation.decision === 'needs_review') parts.push(cell(`⚠️ проверить: ${r.evaluation.review_reasons.map(c => reasonOf(r, c)).join('; ')}`));
-  return parts.length ? parts.join(' · ') : 'через страницу вакансии';
+  if (r.evaluation.decision === 'needs_review' && r.evaluation.assessment_summary) parts.push(cell(r.evaluation.assessment_summary));
+  return parts.length ? parts.join(' · ') : 'маршрут отклика не определён';
 }
 
 const renderLetter = ({ n, r, text }) => [
   `<a id="${letterAnchor(n)}"></a>`,
   `### ${n}. ${cell(r.company)} — ${link(r.title || '(без заголовка)', linkOf(r))}`,
   '',
-  text.trim(),
+  escapeText(text.trim()).replace(/^([ \t]*)(#{1,6}|[-+]) /gm, '$1\\$2 '),
 ].join('\n');
 
 const dateParts = (now, timeZone) => {
@@ -107,9 +116,19 @@ export function buildReportModel({ filtered, ledger, applyResults = [], profile,
   assertValid('filtered', filtered);
   assertValid('sources-ledger', ledger);
   assertValid('apply-results', applyResults);
-  const ids = new Set(filtered.results.map(r => r.opportunity_id));
+  const ids = new Map(filtered.results.map(r => [r.opportunity_id, r]));
+  if (ids.size !== filtered.results.length || filtered.summary.total !== ids.size ||
+    ['pass', 'block', 'needs_review'].some(d => filtered.summary[d] !== filtered.results.filter(r => r.evaluation.decision === d).length)) {
+    throw new Error('inconsistent filtered results or summary');
+  }
   const unknown = applyResults.filter(a => !ids.has(a.opportunity_id)).map(a => a.opportunity_id);
   if (unknown.length) throw new Error(`apply_results: unknown opportunity_id ${unknown.join(', ')}`);
+  if (new Set(applyResults.map(a => a.opportunity_id)).size !== applyResults.length) throw new Error('duplicate opportunity_id in apply_results');
+  for (const a of applyResults) {
+    const r = ids.get(a.opportunity_id);
+    if (r.evaluation.decision === 'block') throw new Error('draft for blocked vacancy');
+    if (a.draft_hash !== r.draft_hash) throw new Error('stale draft for ' + a.opportunity_id);
+  }
   const drafts = new Map(applyResults.filter(a => a.cover_letter_draft?.trim()).map(a => [a.opportunity_id, a.cover_letter_draft]));
   const noDraft = filtered.results.filter(r => r.evaluation.decision === 'pass' && !drafts.has(r.opportunity_id)).map(r => r.opportunity_id);
   if (noDraft.length) throw new Error(`apply_results: no cover_letter_draft for pass ${noDraft.join(', ')}`);
@@ -117,10 +136,13 @@ export function buildReportModel({ filtered, ledger, applyResults = [], profile,
   const newSources = new Set(ledger.sources.filter(s => s.new_platform).map(s => s.source_id));
   const visible = filtered.results.filter(r => r.evaluation.decision !== 'block');
   const blocked = filtered.results.filter(r => r.evaluation.decision === 'block');
+  const hiddenReason = r => r.evaluation.criteria.find(c => c.result === 'block' && HIDDEN_BLOCK_REASONS.includes(c.reason_code))?.reason_code
+    || (HIDDEN_BLOCK_REASONS.includes(r.evaluation.blocked_reason) ? r.evaluation.blocked_reason : null);
   const READINESS = { ready: 0, needs_info: 1, needs_review: 2 };
   const order = (a, b) => (a.evaluation.decision === b.evaluation.decision ? 0 : a.evaluation.decision === 'pass' ? -1 : 1)
     || (READINESS[a.ranking?.readiness] ?? 3) - (READINESS[b.ranking?.readiness] ?? 3)
-    || (b.ranking?.fit_score ?? -1) - (a.ranking?.fit_score ?? -1);
+    || (b.ranking?.fit_score ?? -1) - (a.ranking?.fit_score ?? -1)
+    || Number(a.seen_before) - Number(b.seen_before);
 
   const manual = visible.filter(r => !newSources.has(r.source_id)).sort(order);
   const newPlatformResults = visible.filter(r => newSources.has(r.source_id)).sort(order);
@@ -133,8 +155,8 @@ export function buildReportModel({ filtered, ledger, applyResults = [], profile,
     manualActions: ledger.manual_actions || [],
     manual,
     newPlatformResults,
-    blockedShown: blocked.filter(r => !HIDDEN_BLOCK_REASONS.includes(r.evaluation.blocked_reason)),
-    blockedHidden: blocked.filter(r => HIDDEN_BLOCK_REASONS.includes(r.evaluation.blocked_reason)),
+    blockedShown: blocked.filter(r => !hiddenReason(r)),
+    blockedHidden: blocked.filter(hiddenReason).map(r => ({ ...r, hidden_reason: hiddenReason(r) })),
     letters,
     letterNo: new Map(letters.map(l => [l.r.opportunity_id, l.n])),
     total: filtered.results.length,
@@ -145,12 +167,12 @@ export function buildReportModel({ filtered, ledger, applyResults = [], profile,
 export function renderReport(m) {
   const { day, month, year } = dateParts(m.now, setting(m.profile, 'timezone'));
   const manualTotal = m.manual.length + m.newPlatformResults.length;
-  const hiddenCounts = m.blockedHidden.reduce((acc, r) => ({ ...acc, [r.evaluation.blocked_reason]: (acc[r.evaluation.blocked_reason] || 0) + 1 }), {});
+  const hiddenCounts = m.blockedHidden.reduce((acc, r) => ({ ...acc, [r.hidden_reason]: (acc[r.hidden_reason] || 0) + 1 }), {});
 
-  const sourceLine = s => `- ${link(s.name, s.url)} — ${STATUS_RU[s.status]}${s.found != null ? `, найдено ${s.found}` : ''}${s.reason ? ` (${s.reason})` : ''}`;
+  const sourceLine = s => `- ${link(s.name, s.url)} — ${STATUS_RU[s.status]}${s.found != null ? `, найдено ${s.found}` : ''}${s.reason ? ` (${cell(s.reason)})` : ''}`;
   const todo = [
-    ...m.manualActions.map(a => (a.url ? link(a.text, a.url) : a.text)),
-    ...m.sources.filter(s => ['unavailable', 'not_checked', 'partial'].includes(s.status)).map(s => `Проверить вручную ${link(s.name, s.url)}: ${STATUS_RU[s.status]}${s.reason ? ` — ${s.reason}` : ''}`),
+    ...m.manualActions.map(a => (a.url ? link(a.text, a.url) : cell(a.text))),
+    ...m.sources.filter(s => ['unavailable', 'not_checked', 'partial', 'unsupported'].includes(s.status)).map(s => `Проверить вручную ${link(s.name, s.url)}: ${STATUS_RU[s.status]}${s.reason ? ` — ${cell(s.reason)}` : ''}`),
   ];
 
   const blockedRows = m.blockedShown.map(r => [cell(platformOf(r)), cell(r.company), link(r.title || '(без заголовка)', linkOf(r)), cell(reasonOf(r, r.evaluation.blocked_reason))]);
@@ -158,7 +180,7 @@ export function renderReport(m) {
 
   const values = {
     date_long: `${day} ${MONTHS[month - 1]}`,
-    date_line: [`${String(day).padStart(2, '0')}.${String(month).padStart(2, '0')}.${year}`, m.profile.name].filter(Boolean).join(' · '),
+    date_line: [`${String(day).padStart(2, '0')}.${String(month).padStart(2, '0')}.${year}`, m.profile.name && cell(m.profile.name)].filter(Boolean).join(' · '),
     summary: [
       `0 авто-откликов, 0 TG-сообщений, ${manualTotal} ${plural(manualTotal, 'вакансия требует', 'вакансии требуют', 'вакансий требуют')} ручного отклика`,
       `Найдено: ${m.total} · подходят: ${m.summary.pass} · на проверку: ${m.summary.needs_review} · заблокировано: ${m.summary.block}. Stage 1: ничего не отправлено.`,

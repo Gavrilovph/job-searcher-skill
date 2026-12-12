@@ -168,6 +168,15 @@ function normalizeRun(dir, profile, now, sources = loadSources(dataDirOf(dir))) 
   const raw = readJson(dir, FILES.raw);
   if (!Array.isArray(raw)) throw new Error('raw_vacancies must be an array');
   const batch = normalizeBatch(raw, { now });
+  const missing = new Set(batch.rejected.map(r => r.index));
+  let index = 0;
+  batch.vacancies = batch.vacancies.filter(v => {
+    while (missing.has(index)) index++;
+    const i = index++;
+    if (pageUrl(v) || v.origin?.url) return true;
+    batch.rejected.push({ index: i, error: 'missing direct link', raw: raw[i] });
+    return false;
+  });
   useCachedLinks(batch.vacancies, sources, profile, now);
   return batch;
 }
@@ -218,7 +227,8 @@ export function stepEvaluate(dir, { now, policy, profile }) {
   const { examples } = feedbackEffects(loadFeedback(dataDirOf(dir)));
   const results = opportunities.map(o => {
     const r = { ...o, evaluation: evaluate(o, profile, now, assessments.get(o.opportunity_id)) };
-    return { ...r, ranking: rankResult(r, profile, examples) };
+    const draft_hash = sha256(JSON.stringify([o.input_hash, assessments.get(o.opportunity_id) || null]));
+    return { ...r, draft_hash, ranking: rankResult(r, profile, examples) };
   });
   const decisions = results.map(r => r.evaluation);
   const summary = {
@@ -315,8 +325,8 @@ export function stepFinish(dir, { now, profile }) {
   replaceRunRecords(join(dataDir, STORE.applications), runId,
     applyResults.map(a => ({ type: 'draft', run_id: runId, opportunity_id: a.opportunity_id, action: a.action, has_draft: !!a.cover_letter_draft, sent: false, at: now.toISOString() })));
 
-  const metrics = runMetrics({ normalized, opportunities, filtered, ledger, applyResults, state, now });
-  const status = metrics.sources_incomplete.length ? 'partial' : 'completed';
+  const metrics = runMetrics({ plan, normalized, opportunities, filtered, ledger, applyResults, state, now });
+  const status = metrics.sources_incomplete.length || metrics.unassessed ? 'partial' : 'completed';
   const journalPath = join(dataDir, STORE.journal);
   const entry = journalEntry({ state: { ...state, status, updated_at: now.toISOString() }, ledger, metrics, profile, timeZone: setting(profile, 'timezone') });
   const journal = existsSync(journalPath) ? readFileSync(journalPath, 'utf8') : '';
@@ -399,7 +409,10 @@ export function runPipeline(command, dir, { now = new Date(), permissions, repor
   if (state && ['plan', 'collect'].includes(command)) startPhase(dir, 'collect', now);
   if (state && command === 'enrich-apply' && !existsSync(join(dir, FILES.enrichment))) throw new Error('run enrich first');
   if (state && ['enrich', 'enrich-apply'].includes(command)) startPhase(dir, 'enrich', now);
-  if (RUN_STEPS[command][0] === stepNormalize) closeCollect(dir, now);
+  if (RUN_STEPS[command][0] === stepNormalize) {
+    if (state && !state.plan_sha256) stepPlan(dir, { profile, now: new Date(state.created_at) });
+    closeCollect(dir, now);
+  }
   const out = { command, run_dir: dir, now: now.toISOString(), policy, profile_warnings: warnings };
   for (const step of RUN_STEPS[command]) out[step.name.replace(/^step/, '').toLowerCase()] = tracked(step, dir, { now, policy, profile, reportPath, input });
   if (state && command === 'collect') {

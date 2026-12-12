@@ -199,6 +199,7 @@ export function useCachedLinks(vacancies, sources, profile, now) {
     if (hit.status === 'closed') v.availability.closed_signal = true;
     else v.availability.page_status = hit.status;
     v.verified_at = hit.checked_at;
+    v.link_cache_hit = true;
   }
   return vacancies;
 }

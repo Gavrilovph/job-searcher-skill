@@ -184,3 +184,39 @@ test('reason labels', () => {
 test('ReportError lists problems', () => {
   assert.match(new ReportError(['a', 'b']).message, /a; b/);
 });
+
+test('an open original does not replace the Telegram permalink', () => {
+  const { inputs } = evaluated();
+  const post = inputs.filtered.results.find(r => r.source_kind === 'telegram' && r.evaluation.decision === 'needs_review');
+  post.origin = { page_status: 'ok', url: 'https://example.org/career/ABC' };
+  const line = generateReport(inputs).markdown.split('\n').find(l => l.includes('t.me/fintech_hr/42'));
+  assert.match(line, /первоисточник.*example.org\/career\/ABC/);
+});
+
+test('hidden status overrides a second visible reason', () => {
+  const { inputs } = evaluated();
+  const dismissed = inputs.filtered.results.find(r => r.evaluation.blocked_reason === 'already-applied');
+  dismissed.evaluation.blocked_reason = 'role-mismatch';
+  assert.equal(generateReport(inputs).stats.blocked_hidden, 2);
+});
+
+test('stale drafts, duplicate drafts and inconsistent counts fail the handoff', () => {
+  const { inputs } = evaluated();
+  const a = inputs.applyResults[0];
+  assert.throws(() => generateReport({ ...inputs, applyResults: [a, a] }), /duplicate/);
+  a.draft_hash = '0'.repeat(64);
+  assert.throws(() => generateReport(inputs), /stale draft/);
+  inputs.filtered.summary.pass++;
+  assert.throws(() => generateReport(inputs), /inconsistent/);
+});
+
+test('untrusted fields cannot add Markdown links, HTML or headings', () => {
+  const { inputs } = evaluated();
+  const r = inputs.filtered.results.find(r => r.evaluation.decision === 'pass');
+  r.company = '<img src=x> | [click](https://fake.invalid)';
+  r.title = 'Title](https://fake.invalid)';
+  inputs.ledger.sources[0].reason = '\n## fake section';
+  const { markdown } = generateReport(inputs);
+  assert.doesNotMatch(markdown, /<img|\]\(https:\/\/fake|^## fake/m);
+  assert.match(markdown, /&lt;img/);
+});
