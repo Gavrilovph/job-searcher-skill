@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { scanWindow, scanPlan, plannedSources, applyLedger, recordLinks, cachedLink, enrichmentQueue, searchFingerprint, emptySources } from '../scripts/sources.js';
+import { scanWindow, scanPlan, plannedSources, applyLedger, reconcileLedger, recordLinks, cachedLink, enrichmentQueue, searchFingerprint, emptySources } from '../scripts/sources.js';
 import { normalizeProfile } from '../scripts/profile.js';
 
 const NOW = new Date('2026-12-10T12:00:00Z');
@@ -33,14 +33,14 @@ test('scan window: full rescan by interval and on changed criteria', () => {
 });
 
 test('plan carries per-query watermarks and cursors; Telegram overlap posts', () => {
-  const sources = { ...emptySources(), sources: { telegram: entry({ queries: { analyst_jobs: { last_successful_scan_at: day(1), watermark: 500, cursor: null } } }) } };
+  const sources = { ...emptySources(), sources: { telegram: entry({ fingerprint: searchFingerprint(P, 'telegram'), queries: { analyst_jobs: { last_successful_scan_at: day(1), watermark: 500, cursor: null } } }) } };
   const plan = scanPlan(P, sources, NOW);
   const tg = plan.find(p => p.source_id === 'telegram');
-  assert.deepEqual(tg.queries, [{ key: 'analyst_jobs', watermark: 500, cursor: null, overlap_posts: 20 }]);
+  assert.deepEqual(tg.queries.map(q => [q.key, q.mode, q.watermark, q.cursor, q.overlap_posts]), [['analyst_jobs', 'incremental', 500, null, 20]]);
   assert.equal(plan.find(p => p.source_id === 'threads').queries[0].key, 'вакансия аналитик');
 });
 
-const ledger = sources => ({ schema_version: 1, sources });
+const ledger = sources => ({ schema_version: 1, sources: sources.map(s => ({ pages: 1, found: 0, ...s })) });
 
 test('watermark advances only on a fully checked scan', () => {
   const plan = [{ source_id: 'hh', mode: 'first' }, { source_id: 'habr', mode: 'incremental' }];
@@ -58,8 +58,9 @@ test('watermark advances only on a fully checked scan', () => {
 test('partial query keeps the old watermark and stores the cursor; checked query advances', () => {
   const start = { ...emptySources(), sources: { telegram: entry({ queries: { a: { last_successful_scan_at: day(1), watermark: 100, cursor: null }, b: { last_successful_scan_at: day(1), watermark: 50, cursor: null } } }) } };
   const { sources } = applyLedger(start, ledger([{ source_id: 'telegram', name: 'TG', status: 'checked', queries: [{ key: 'a', status: 'checked', watermark: 140 }, { key: 'b', status: 'partial', cursor: 61 }] }]), [], P, NOW);
-  assert.deepEqual(sources.sources.telegram.queries.a, { last_successful_scan_at: NOW.toISOString(), watermark: 140, cursor: null });
-  assert.deepEqual(sources.sources.telegram.queries.b, { last_successful_scan_at: day(1), watermark: 50, cursor: 61 });
+  const { a, b } = sources.sources.telegram.queries;
+  assert.deepEqual([a.last_successful_scan_at, a.watermark, a.cursor], [NOW.toISOString(), 140, null]);
+  assert.deepEqual([b.last_successful_scan_at, b.watermark, b.cursor], [day(1), 50, 61]);
   assert.equal(sources.sources.telegram.last_successful_scan_at, day(1), 'source not fully checked -> source watermark kept');
 });
 
@@ -114,4 +115,30 @@ test('enrichment queue: mirrors without a resolved origin need origin first, a f
   ];
   const q = enrichmentQueue({ results }, emptySources(), profile, NOW);
   assert.deepEqual(q.rounds[0].batches[0].items.map(i => `${i.opportunity_id}:${i.needs}`), ['new:origin', 'unchecked:origin']);
+});
+
+test('missing channels make coverage partial and retain previous window', () => {
+  const p = { ...P, telegram_channels: ['@One', { name: 'Two', link: 'https://t.me/two' }], threads_accounts: ['@Recruiter'] };
+  const plan = scanPlan(p, emptySources(), NOW);
+  assert.ok(plan[0].queries.some(q => q.key === '@recruiter'));
+  assert.equal(plan.at(-1).mode, 'discovery');
+  const l = ledger([{ source_id: 'telegram', name: 'TG', status: 'checked', queries: [{ key: 'one', status: 'checked', watermark: 22 }] }]);
+  const { sources } = applyLedger(emptySources(), l, plan, p, NOW);
+  assert.equal(sources.sources.telegram.last_successful_scan_at, null);
+  const next = scanPlan({ ...p, telegram_channels: [...p.telegram_channels, 'three'] }, sources, NOW).find(s => s.source_id === 'telegram');
+  assert.deepEqual(next.queries.map(q => q.watermark), [22, null, null]);
+  assert.equal(reconcileLedger(l, plan).sources[0].status, 'partial');
+  assert.throws(() => reconcileLedger(ledger([...l.sources, ...l.sources]), plan), /duplicate/);
+});
+
+test('discovery cadence, independent cursors and scan depths', () => {
+  const p = { ...P, last_full_discovery_date: day(2), threads_vacancy_max_age_days: 8 };
+  const plan = scanPlan(p, emptySources(), NOW);
+  assert.equal(plan.at(-1).mode, 'not_scheduled');
+  const key = p.threads_queries[0];
+  const partial = ledger([{ source_id: 'threads', name: 'Threads', status: 'partial', queries: [{ key, status: 'partial', cursor: 'next' }] }]);
+  const { sources } = applyLedger(emptySources(), partial, plan, p, NOW);
+  assert.equal(scanPlan(p, sources, NOW)[0].queries[0].cursor, 'next');
+  assert.equal(scanPlan({ ...p, keywords: ['changed'] }, sources, NOW)[0].queries[0].cursor, null);
+  assert.equal(scanWindow(entry({ last_full_rescan_at: day(10) }), p, NOW, 'threads').since, day(8));
 });

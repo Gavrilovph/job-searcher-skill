@@ -29,6 +29,7 @@
               "properties": {
                 "key": { "type": "string", "minLength": 1 },
                 "status": { "enum": ["checked", "partial", "unavailable", "unsupported", "not_checked"] },
+                "reason": { "type": ["string", "null"] },
                 "watermark": { "type": ["string", "number", "null"] },
                 "cursor": { "type": ["string", "number", "null"] }
               }

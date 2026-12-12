@@ -32,6 +32,10 @@
       "required": ["last_successful_scan_at", "watermark", "cursor"],
       "properties": {
         "last_successful_scan_at": { "type": ["string", "null"], "format": "date-time" },
+        "fingerprint": { "type": "string" },
+        "cursor_fingerprint": { "type": "string" },
+        "cursor_mode": { "type": "string" },
+        "last_full_rescan_at": { "type": ["string", "null"], "format": "date-time" },
         "watermark": { "type": ["string", "number", "null"] },
         "cursor": { "type": ["string", "number", "null"] }
       }

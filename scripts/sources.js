@@ -3,15 +3,29 @@ import { join } from 'node:path';
 import { loadSchema, validate, ValidationError } from './validate.js';
 import { readJson, writeJson, sha256 } from './storage.js';
 import { setting } from './config.js';
-import { sourceIdOf } from './normalize.js';
-import { originGap } from './filter.js';
+import { sourceIdOf, sourceKindOf, pageUrl } from './normalize.js';
+import { docsOf, originGap } from './filter.js';
+import { normUrl } from './dedup.js';
+import { thresholdDays } from './freshness.js';
 
 export const sourcesPath = dataDir => join(dataDir, 'sources.json');
 const DAY = 864e5;
 
 // Profile fields that define *what* is searched. Changing any of them triggers a full rescan.
-const SEARCH_FIELDS = ['job_title', 'keywords', 'role_aliases', 'geo_exclusions', 'geo_inclusions', 'work_format', 'experience_level', 'salary_floor', 'salary_currency', 'platforms', 'telegram_channels', 'threads_queries'];
-export const searchFingerprint = profile => sha256(JSON.stringify(SEARCH_FIELDS.map(f => [f, profile[f] ?? null])));
+const SEARCH_FIELDS = ['job_title', 'keywords', 'role_aliases', 'geo_exclusions', 'geo_inclusions', 'work_format', 'experience_level', 'salary_floor', 'salary_currency', 'salary_period', 'show_no_salary', 'user_blockers_global', 'user_blockers_tech', 'role_exclusions', 'employer_exclusions', 'semantic_rules', 'vacancy_languages'];
+const platformId = p => sourceIdOf(typeof p === 'string' ? p : p.domains?.[0] || p.url || p.name);
+export function searchFingerprint(profile, id = 'hh') {
+  const platform = (profile.platforms || []).find(p => platformId(p) === id);
+  const age = thresholdDays({ source_kind: sourceKindOf(id) }, profile);
+  return sha256(JSON.stringify([age, platform?.area_ids, ...SEARCH_FIELDS.map(f => profile[f] ?? null)]));
+}
+const unique = xs => [...new Set(xs.filter(Boolean))];
+const channel = c => {
+  const name = typeof c === 'string' ? c : c.link || c.name || '';
+  const key = name.trim().replace(/^https:\/\/t\.me\/(?:s\/)?|^@/i, '').split(/[/?#]/)[0].toLowerCase();
+  if (!/^[a-z0-9_]+$/.test(key)) throw new Error('invalid Telegram channel: ' + name);
+  return key;
+};
 
 function check(data) {
   const schema = loadSchema('sources');
@@ -34,66 +48,124 @@ const emptyEntry = () => ({ last_attempt_at: null, last_successful_scan_at: null
 // Sources of this run: Threads + the user's platforms + Telegram (if channels are set), minus exclusions.
 export function plannedSources(profile) {
   const excluded = new Set((profile.platform_exclusions || []).map(sourceIdOf));
-  const ids = ['threads', ...(profile.platforms || []).map(p => sourceIdOf(typeof p === 'string' ? p : p.domains?.[0] || p.name))];
+  const ids = ['threads', ...(profile.platforms || []).map(platformId)];
   if ((profile.telegram_channels || []).length) ids.push('telegram');
   return [...new Set(ids)].filter(id => !excluded.has(id));
 }
 
-const kindOf = id => (id === 'threads' ? 'threads' : id === 'telegram' ? 'telegram' : 'platform');
 
 // Scan window of one source: first run / full rescan / incremental with overlap.
 export function scanWindow(entry, profile, now, sourceId) {
-  const kind = kindOf(sourceId);
+  const kind = sourceKindOf(sourceId);
+  const maxAge = thresholdDays({ source_kind: kind }, profile);
   const firstDays = kind === 'threads' ? setting(profile, 'threads_first_run_days') : setting(profile, 'first_run_days');
   const overlapDays = kind === 'threads' ? setting(profile, 'threads_overlap_days') : setting(profile, 'daily_overlap_days');
   const ago = days => new Date(now - days * DAY).toISOString();
   if (!entry?.last_successful_scan_at) return { mode: 'first', since: ago(firstDays), reason: 'no successful scan yet' };
-  if (entry.fingerprint !== searchFingerprint(profile)) return { mode: 'full_rescan', since: ago(setting(profile, 'max_vacancy_age_days')), reason: 'search criteria changed' };
+  if (entry.fingerprint !== searchFingerprint(profile, sourceId)) return { mode: 'full_rescan', since: ago(maxAge), reason: 'search criteria changed' };
   const lastFull = entry.last_full_rescan_at ? new Date(entry.last_full_rescan_at) : null;
-  if (!lastFull || now - lastFull >= setting(profile, 'full_rescan_interval_days') * DAY) return { mode: 'full_rescan', since: ago(setting(profile, 'max_vacancy_age_days')), reason: `full rescan every ${setting(profile, 'full_rescan_interval_days')} days` };
+  if (!lastFull || now - lastFull >= setting(profile, 'full_rescan_interval_days') * DAY) return { mode: 'full_rescan', since: ago(maxAge), reason: `full rescan every ${setting(profile, 'full_rescan_interval_days')} days` };
   return { mode: 'incremental', since: new Date(new Date(entry.last_successful_scan_at) - overlapDays * DAY).toISOString(), reason: `since last successful scan minus ${overlapDays} days overlap` };
 }
 
 // plan.json for the run: what to scan per source and per query/channel, and where partial scans stopped.
 export function scanPlan(profile, sources, now) {
-  return plannedSources(profile).map(id => {
+  const terms = unique([profile.job_title, ...(profile.keywords || []), ...(profile.role_aliases || [])]);
+  const plan = plannedSources(profile).map(id => {
     const entry = sources.sources[id];
     const w = scanWindow(entry, profile, now, id);
-    const keys = id === 'telegram' ? (profile.telegram_channels || []).map(c => (typeof c === 'string' ? c : c.name || c.link))
-      : id === 'threads' ? (profile.threads_queries || []) : [];
-    const queries = keys.map(key => {
-      const q = entry?.queries?.[key];
-      return {
-        key,
-        watermark: w.mode === 'incremental' ? q?.watermark ?? null : null,
-        cursor: q?.cursor ?? null,
-        ...(id === 'telegram' ? { overlap_posts: setting(profile, 'telegram_overlap_posts') } : {}),
-      };
+    const keys = id === 'telegram' ? (profile.telegram_channels || []).map(channel)
+      : id === 'threads' ? [...(profile.threads_queries?.length ? profile.threads_queries : terms),
+        ...(profile.threads_accounts || []).map(a => '@' + a.replace(/^@/, '').toLowerCase())] : terms;
+    const queries = unique(keys).map(key => {
+      const q = Object.hasOwn(entry?.queries || {}, key) ? entry.queries[key] : null;
+      const fp = searchFingerprint(profile, id);
+      const window = q ? scanWindow({ ...entry, ...q, fingerprint: q.fingerprint ?? entry?.fingerprint }, profile, now, id)
+        : scanWindow(null, profile, now, id);
+      return { key, ...window,
+        watermark: window.mode === 'incremental' ? q.watermark : null,
+        cursor: q?.cursor_fingerprint === fp && q?.cursor_mode === window.mode ? q.cursor : null,
+        ...(id === 'telegram' ? { overlap_posts: setting(profile, 'telegram_overlap_posts') } : {}) };
     });
     return { source_id: id, ...w, queries };
   });
+  const last = profile.last_full_discovery_date || sources.sources.discovery?.last_successful_scan_at;
+  const next = last ? new Date(Date.parse(last) + setting(profile, 'discovery_interval_days') * DAY) : now;
+  const due = profile.force_discovery === true || now >= next;
+  const tasks = (profile.platform_exclusions || []).map(sourceIdOf).includes('telegram') ? ['platforms'] : ['channels', 'platforms'];
+  plan.push({ source_id: 'discovery', mode: due ? 'discovery' : 'not_scheduled', since: null,
+    next: next.toISOString(), queries: due ? tasks.map(key => ({ key })) : [] });
+  return plan;
 }
 
-// Applies the run's ledger to the cross-run state. Watermarks advance only for fully checked scans;
-// partial scans keep the old watermark and store the cursor; failures only record the attempt.
+// Coverage comes from the plan, never from an agent's aggregate "checked" alone.
+export function reconcileLedger(ledger, plan = []) {
+  const result = structuredClone(ledger);
+  const index = (rows, field) => {
+    const m = new Map();
+    for (const row of rows) {
+      const key = row[field];
+      if (m.has(key) || !key.trim() || Object.hasOwn(Object.prototype, key)) throw new Error('invalid or duplicate ' + field + ': ' + key);
+      m.set(key, row);
+    }
+    return m;
+  };
+  const rows = index(result.sources, 'source_id');
+  for (const p of plan) {
+    let s = rows.get(p.source_id);
+    if (!s) {
+      s = { source_id: p.source_id, name: p.source_id, status: 'not_checked', reason: 'Нет результата в реестре' };
+      result.sources.push(s);
+    }
+    if (p.mode === 'not_scheduled' && !rows.has(p.source_id)) {
+      Object.assign(s, { status: 'not_scheduled', reason: 'Следующая проверка ' + p.next.slice(0, 10) });
+    }
+    const provided = index(s.queries || [], 'key');
+    for (const { key } of p.queries || []) {
+      if (!provided.has(key)) (s.queries ||= []).push({ key, status: 'not_checked', reason: 'Нет результата в реестре' });
+    }
+  }
+  for (const s of result.sources) {
+    index(s.queries || [], 'key');
+    if (s.status === 'not_scheduled' && !plan.some(p => p.source_id === s.source_id && p.mode === 'not_scheduled')) {
+      s.status = 'not_checked';
+      s.reason = 'Обязательный источник не проверен';
+    }
+    const incomplete = (s.queries || []).filter(q => q.status !== 'checked');
+    if (s.status === 'checked' && (incomplete.length || s.found == null || !s.pages)) {
+      s.status = 'partial';
+      s.reason = incomplete.length ? 'Не проверены: ' + incomplete.map(q => q.key).join(', ') : 'Не указаны страницы или число вакансий';
+    }
+    if (s.status !== 'checked' && !s.reason?.trim()) s.reason = 'Причина не указана в реестре';
+  }
+  return result;
+}
+
 export function applyLedger(sources, ledger, plan, profile, now) {
-  const at = now.toISOString(), fp = searchFingerprint(profile);
-  const next = structuredClone(sources);
-  const changes = [];
-  for (const s of ledger.sources) {
+  const at = now.toISOString(), next = structuredClone(sources), changes = [];
+  for (const s of reconcileLedger(ledger, plan).sources) {
+    if (s.status === 'not_scheduled') continue;
+    const fp = searchFingerprint(profile, s.source_id);
     const e = next.sources[s.source_id] ||= emptyEntry();
+    const planned = plan.find(p => p.source_id === s.source_id);
     e.last_attempt_at = at;
     e.last_status = s.status;
-    const planned = plan.find(p => p.source_id === s.source_id);
     for (const q of s.queries || []) {
       const cur = e.queries[q.key] ||= { last_successful_scan_at: null, watermark: null, cursor: null };
-      if (q.status === 'checked') Object.assign(cur, { last_successful_scan_at: at, watermark: q.watermark ?? cur.watermark, cursor: null });
-      else if (q.status === 'partial') cur.cursor = q.cursor ?? cur.cursor;
+      const mode = planned?.queries?.find(item => item.key === q.key)?.mode || planned?.mode || 'first';
+      if (q.status === 'checked' && s.pages && s.found != null) {
+        const watermark = mode === 'incremental' ? q.watermark ?? cur.watermark : q.watermark ?? null;
+        Object.assign(cur, { last_successful_scan_at: at, watermark, cursor: null, fingerprint: fp });
+        if (mode !== 'incremental') cur.last_full_rescan_at = at;
+        delete cur.cursor_mode;
+        delete cur.cursor_fingerprint;
+      } else if (q.status === 'partial') {
+        Object.assign(cur, { cursor: q.cursor ?? null, cursor_fingerprint: fp, cursor_mode: mode });
+      }
     }
-    const allQueriesChecked = (s.queries || []).every(q => q.status === 'checked');
-    if (s.status === 'checked' && allQueriesChecked) {
+    if (s.status === 'checked') {
       e.last_successful_scan_at = at;
-      if (planned && planned.mode !== 'incremental') { e.last_full_rescan_at = at; e.fingerprint = fp; }
+      if (planned?.mode !== 'incremental') { e.last_full_rescan_at = at; e.fingerprint = fp; }
       changes.push({ source_id: s.source_id, watermark: 'advanced', mode: planned?.mode ?? null });
     } else changes.push({ source_id: s.source_id, watermark: 'kept', reason: s.status });
   }

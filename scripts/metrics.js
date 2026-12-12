@@ -31,7 +31,7 @@ export function runMetrics({ normalized, opportunities, filtered, ledger, applyR
     drafts: applyResults.filter(a => a.cover_letter_draft).length,
     sent: 0,
     sources: bySource,
-    sources_incomplete: ledger.sources.filter(s => ['partial', 'unavailable', 'not_checked'].includes(s.status)).map(s => s.source_id),
+    sources_incomplete: ledger.sources.filter(s => ['partial', 'unavailable', 'not_checked', 'unsupported'].includes(s.status)).map(s => s.source_id),
     elapsed_seconds: Math.round((now - new Date(state.created_at)) / 1000),
   };
 }

@@ -15,7 +15,7 @@ import { assertValid, validate, loadSchema } from './validate.js';
 import { generateReport } from './report.js';
 import { atomicWrite, readJson as readJsonPath, writeJson as writeJsonPath, appendJsonl, readJsonl, replaceRunRecords, sha256 } from './storage.js';
 import { createRun, recover, hasState, loadState, updateState, startPhase, reopenFinish, finishPhase, failPhase, completeRun, dataDirOf } from './state.js';
-import { loadSources, saveSources, scanPlan, applyLedger, recordLinks, enrichmentQueue } from './sources.js';
+import { loadSources, saveSources, scanPlan, reconcileLedger, applyLedger, recordLinks, enrichmentQueue } from './sources.js';
 import { runMetrics, aggregateMetrics, journalEntry } from './metrics.js';
 import { setting } from './config.js';
 import { loadFeedback, addFeedback, activeFeedback, feedbackEffects } from './feedback.js';
@@ -210,10 +210,14 @@ export function stepEnrich(dir, { now, profile }) {
 }
 
 // sources_ledger.json is required; apply_results.json (drafts) is optional. Writes report.md (+ copy to reportPath).
+function coverage(dir) {
+  return reconcileLedger(assertValid('sources-ledger', readJson(dir, FILES.ledger)), optional(dir, FILES.plan, { sources: [] }).sources);
+}
+
 export function stepReport(dir, { now, profile, reportPath }) {
   const { markdown, stats } = generateReport({
     filtered: readJson(dir, FILES.filtered),
-    ledger: readJson(dir, FILES.ledger),
+    ledger: coverage(dir),
     applyResults: optional(dir, FILES.applyResults, []),
     profile, now,
   });
@@ -230,7 +234,7 @@ export function stepFinish(dir, { now, profile }) {
   if (state.phases.report.status !== 'completed') throw new Error('finish requires a completed report phase');
   const dataDir = dataDirOf(dir), runId = state.run_id;
   const normalized = readJson(dir, FILES.normalized), opportunities = readJson(dir, FILES.opportunities), filtered = readJson(dir, FILES.filtered);
-  const ledger = assertValid('sources-ledger', readJson(dir, FILES.ledger));
+  const ledger = coverage(dir);
   const applyResults = assertValid('apply-results', optional(dir, FILES.applyResults, []));
   const plan = optional(dir, FILES.plan, { sources: [] }).sources;
 
@@ -238,7 +242,7 @@ export function stepFinish(dir, { now, profile }) {
   let changes = [];
   if (sourcesAppliedAt) saveSources(dataDir, recordLinks(loadSources(dataDir), normalized.vacancies));
   else {
-    const applied = applyLedger(loadSources(dataDir), ledger, plan, profile, now);
+    const applied = applyLedger(loadSources(dataDir), ledger, plan, profile, new Date(optional(dir, FILES.plan, {}).generated_at || state.created_at));
     changes = applied.changes;
     saveSources(dataDir, recordLinks(applied.sources, normalized.vacancies));
   }
