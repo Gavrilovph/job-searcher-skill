@@ -1,6 +1,6 @@
 import { sha256 } from './storage.js';
 import { assertValid } from './validate.js';
-import { norm, termRegex } from './text.js';
+import { norm, termRegex, OPTIONAL_MARKERS, NEGATION_MARKERS } from './text.js';
 
 // Generated timestamps and feedback history do not change the meaning of a job.
 export function assessmentHash(o, profile) {
@@ -22,7 +22,7 @@ export function indexAssessments(data, opportunities) {
 const flat = s => norm(s).replace(/\s+/g, ' ').trim();
 export function quoteVerified(d, e) {
   const q = flat(e.quote);
-  if (!q || ![d.title, d.description, d.snippet].some(text => flat(text).includes(q))) return false;
+  if (!/[\p{L}\p{N}]/u.test(q) || ![d.title, d.description, d.snippet].some(text => flat(text).includes(q))) return false;
   return !['tech_blocker', 'skill'].includes(e.criterion) || (!!e.term?.trim() && termRegex(e.term).test(q));
 }
 
@@ -38,7 +38,17 @@ function allowed(e, a, p) {
   }
 }
 
-// Bad or conflicting evidence cannot turn an uncertain assessment into a block.
+// Arbitrary rules cannot be proved by string matching. Defer a violation with
+// no shared subject, conflicting evidence or an explicit qualification.
+export function supportsViolation(e, rules) {
+  const terms = norm(e.term).match(/[\p{L}\p{N}]{3,}/gu) || [];
+  return terms.some(t => termRegex(t).test(norm(e.quote))) &&
+    !OPTIONAL_MARKERS.test(e.quote) && !NEGATION_MARKERS.test(e.quote) &&
+    !rules.some(r => r.term === e.term && r.classification === 'ambiguous');
+}
+
+export const confirmedSkill = (profile, term) => profile.skills?.some(s => termRegex(s).test(norm(term)));
+
 export function verifyAssessment(o, profile, docs, a) {
   const invalid = reason => ({ reason, evidence: [] });
   if (!a) return invalid('assessment-missing');
@@ -47,9 +57,10 @@ export function verifyAssessment(o, profile, docs, a) {
     const d = docs.find(x => x.id === e.snapshot_id);
     if (!d || !allowed(e, a, profile) || !quoteVerified(d, e)) return invalid('assessment-invalid');
   }
-  const role = a.evidence.find(e => e.criterion === 'role');
-  if (!a.summary.trim() || (a.role !== 'unknown' && (!role || flat(role.quote).length < 2))) return invalid('assessment-invalid');
-  if (a.requirements === 'match' && !a.evidence.some(e => docs.some(d =>
-    d.id === e.snapshot_id && d.description && flat(d.description).includes(flat(e.quote))))) return invalid('assessment-unsubstantiated');
+  const supported = criterion => a.evidence.some(e => e.criterion === criterion &&
+    flat(e.quote).length >= 2 && docs.some(d => d.id === e.snapshot_id && flat(d.description).includes(flat(e.quote))));
+  if (!a.summary.trim()) return invalid('assessment-invalid');
+  if ((a.role !== 'unknown' && !supported('role')) ||
+      (a.requirements === 'match' && !supported('requirements'))) return invalid('assessment-unsubstantiated');
   return { ...a, reason: null };
 }

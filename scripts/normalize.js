@@ -14,6 +14,9 @@ export function safeUrl(value) {
 }
 
 export const pageUrl = r => safeUrl(r.url) || safeUrl(r.post_url) || safeUrl(r.tg_message_link);
+export const verifiedContact = c => typeof c?.type === 'string' && c.type.trim() &&
+  typeof c.value === 'string' && c.value.trim() && !!safeUrl(c.source_url);
+export const hasContact = r => r.contacts?.some(verifiedContact);
 
 export function sourceIdOf(platform) {
   const p = String(platform || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '');

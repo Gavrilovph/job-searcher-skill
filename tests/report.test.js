@@ -62,7 +62,7 @@ test('manual rows do not repeat the vacancy link; no route -> «через ст�
   const row = markdown.split('\n').find(l => l.includes('hh.ru/vacancy/1001'));
   assert.equal((row.match(/hh\.ru\/vacancy\/1001/g) || []).length, 1);
   const { inputs } = evaluated();
-  inputs.filtered.results.find(r => r.evaluation.decision === 'pass').contacts = [{ type: 'telegram', value: '@hr_bot' }];
+  inputs.filtered.results.find(r => r.evaluation.decision === 'pass').contacts = [{ type: 'telegram', value: '@hr_bot', source_url: 'https://example.org/job' }];
   assert.match(generateReport(inputs).markdown, /контакт: @hr_bot · \[письмо/);
 });
 

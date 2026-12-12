@@ -13,6 +13,12 @@
           "classification": "match",
           "snapshot_id": "hh_1001",
           "quote": "Требования:\nОпыт системного анализа от 4 лет."
+        },
+        {
+          "criterion": "requirements",
+          "classification": "match",
+          "snapshot_id": "hh_1001",
+          "quote": "Требования:\nОпыт системного анализа от 4 лет."
         }
       ]
     },
@@ -25,6 +31,12 @@
       "evidence": [
         {
           "criterion": "role",
+          "classification": "match",
+          "snapshot_id": "hh_1002",
+          "quote": "Ищем начинающего аналитика."
+        },
+        {
+          "criterion": "requirements",
           "classification": "match",
           "snapshot_id": "hh_1002",
           "quote": "Ищем начинающего аналитика."
@@ -43,6 +55,12 @@
           "classification": "match",
           "snapshot_id": "hh_1003",
           "quote": "Требования:\nОпыт работы с SAP обязателен."
+        },
+        {
+          "criterion": "requirements",
+          "classification": "match",
+          "snapshot_id": "hh_1003",
+          "quote": "Требования:\nОпыт работы с SAP обязателен."
         }
       ]
     },
@@ -55,6 +73,12 @@
       "evidence": [
         {
           "criterion": "role",
+          "classification": "match",
+          "snapshot_id": "hh_1004",
+          "quote": "Удалённо по РФ. Требования:\nSQL, BPMN."
+        },
+        {
+          "criterion": "requirements",
           "classification": "match",
           "snapshot_id": "hh_1004",
           "quote": "Удалённо по РФ. Требования:\nSQL, BPMN."
@@ -73,6 +97,12 @@
           "classification": "match",
           "snapshot_id": "telegram_analyst_jobs/777",
           "quote": "Требования:\nОпыт с SAP обязателен."
+        },
+        {
+          "criterion": "requirements",
+          "classification": "match",
+          "snapshot_id": "telegram_analyst_jobs/777",
+          "quote": "Требования:\nОпыт с SAP обязателен."
         }
       ]
     },
@@ -88,18 +118,30 @@
           "classification": "adjacent",
           "snapshot_id": "telegram_fintech_hr/42",
           "quote": "Ищем системного аналитика в финтех-команду. Удалённо, из любой точки. Пишите @hr_maria."
+        },
+        {
+          "criterion": "requirements",
+          "classification": "match",
+          "snapshot_id": "telegram_fintech_hr/42",
+          "quote": "Ищем системного аналитика в финтех-команду. Удалённо, из любой точки. Пишите @hr_maria."
         }
       ]
     },
     {
       "opportunity_id": "src:threads:C1abcXYZ",
-      "input_hash": "9742f944726f7d6cdd2c80cfb58cf66b802d6f1165b6e54902221584aa98be41",
+      "input_hash": "55c31b6fe7423188c444f9e71ef0ca11b5fe75735e7b634ab1fa34593e277031",
       "role": "match",
       "requirements": "match",
       "summary": "Профиль соответствует",
       "evidence": [
         {
           "criterion": "role",
+          "classification": "match",
+          "snapshot_id": "threads_C1abcXYZ",
+          "quote": "Remote. We need a product analyst for a B2B SaaS. SQL, A/B tests."
+        },
+        {
+          "criterion": "requirements",
           "classification": "match",
           "snapshot_id": "threads_C1abcXYZ",
           "quote": "Remote. We need a product analyst for a B2B SaaS. SQL, A/B tests."

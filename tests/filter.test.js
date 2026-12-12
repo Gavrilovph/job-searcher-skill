@@ -12,6 +12,7 @@ function evaluate(v, p, now, { role = 'match', language, evidence = v.notes || [
   const a = {
     opportunity_id: v.id, input_hash: assessmentHash(v, p), role, requirements: 'match', summary: 'Test assessment',
     evidence: [{ criterion: 'role', classification: role, quote: v.description || v.title },
+      { criterion: 'requirements', classification: 'match', quote: v.description || v.title },
       ...(language ? [{ criterion: 'language', term: language, classification: 'primary', quote: v.description }] : []),
       ...evidence].map(e => ({ ...e, snapshot_id: e.snapshot_id || v.id })),
   };
@@ -349,4 +350,48 @@ test('employer exclusion matches across legal forms', () => {
   const p = normalizeProfile({ ...AUDIT, employer_exclusions: ['Рога и Копыта'] }).profile;
   const r = evaluate(vacancy('Системный аналитик', 'Описание.', { work_format: 'remote', company: 'ООО «Рога и Копыта»' }), p, NOW);
   assert.equal(r.blocked_reason, 'employer-excluded:Рога и Копыта');
+});
+
+test('mandatory and optional requirements in one sentence have separate scopes', () => {
+  for (const desc of ['SAP обязателен, а SQL будет плюсом', 'SAP желателен, но опыт с SAP обязателен',
+    'SAP is optional and SAP is required for support', 'Required: SQL, SAP']) {
+    const v = vacancy('Analyst', desc, { work_format: 'remote' });
+    assert.equal(evaluate(v, AUDIT, NOW).blocked_reason, 'blocker-tech:SAP', desc);
+  }
+  assert.equal(langOf('Analyst', 'German is required, French is optional').reason_code, 'language-required:de');
+  assert.equal(langOf('Analyst', 'German is not required. We build web apps.').result, 'pass');
+});
+
+test('optional evidence on one snapshot cannot clear a requirement on another', () => {
+  const v = vacancy('Analyst', 'SAP будет плюсом.', { work_format: 'remote' });
+  const other = { ...v, snapshot_id: 'test_1#2', description: 'Опыт с SAP обязателен.' };
+  const result = evaluate({ ...v, snapshots: [v, other] }, AUDIT, NOW, {
+    evidence: [{ criterion: 'tech_blocker', term: 'SAP', classification: 'optional', quote: v.description }],
+  });
+  assert.equal(result.blocked_reason, 'blocker-tech:SAP');
+  assert.equal(crit(result, 'tech_blockers').source_id, other.snapshot_id);
+});
+
+test('unrelated, optional or disputed semantic violations require review', () => {
+  const p = { ...AUDIT, semantic_rules: ['Angular как основной стек'] };
+  const rule = { criterion: 'semantic_rule', classification: 'violation', term: p.semantic_rules[0] };
+  for (const quote of ['Проектирование API', 'Angular будет плюсом', 'Не используем Angular', 'Основной стек Angular']) {
+    const v = vacancy('Analyst', quote, { work_format: 'remote' });
+    const evidence = [{ ...rule, quote }];
+    if (quote.startsWith('Основной')) evidence.push({ ...rule, quote, classification: 'ambiguous' });
+    assert.equal(evaluate(v, p, NOW, { evidence }).decision, 'needs_review', quote);
+  }
+});
+
+test('missing route, unverified contact and conflicting formats stay visible', () => {
+  const contact = { type: 'telegram', value: '@team', source_url: 'https://example.org/1' };
+  for (const over of [{ response_route: null, contacts: [contact] }, { response_route: 'unknown', contacts: [contact] },
+    { response_route: 'contact', contacts: [{ ...contact, source_url: null }] }, { response_route: 'contact', contacts: [] }]) {
+    assert.equal(evaluate(vacancy('Analyst', 'Remote work.', over), AUDIT, NOW).decision, 'needs_review');
+  }
+  const v = vacancy('Analyst', 'Офис или удалённо', { work_format: 'remote' });
+  assert.equal(evaluate(v, AUDIT, NOW).decision, 'needs_review');
+  const a = { ...v, description: 'Анализ требований', work_format: 'office' };
+  const b = { ...a, work_format: 'remote' };
+  assert.equal(evaluate({ ...a, snapshots: [a, b] }, AUDIT, NOW).decision, 'needs_review');
 });

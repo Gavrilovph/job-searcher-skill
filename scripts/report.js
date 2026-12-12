@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { assertValid } from './validate.js';
-import { safeUrl } from './normalize.js';
+import { safeUrl, verifiedContact } from './normalize.js';
 import { setting, STATUS_RU } from './config.js';
 import { AGE_LABELS_RU, AVAILABILITY_LABELS_RU } from './freshness.js';
 import { stripTracking } from './dedup.js';
@@ -25,7 +25,6 @@ const LABELS = {
   'salary-below-floor': 'зарплата ниже порога', 'no-salary': 'зарплата не указана',
   'blocker-global': 'блокер', 'employer-excluded': 'исключённый работодатель', 'blocker-tech': 'технология в требованиях',
   'freshness-stale': 'устарела', 'freshness-closed': 'закрыта', 'already-applied': 'уже откликались', 'dismissed-by-user': 'скрыта пользователем',
-  'role-inferred-from-text': 'роль указана только в тексте', 'role-unknown-no-title': 'нет заголовка',
   eligible_countries_unknown: 'страны найма не указаны', 'format-not-stated': 'формат работы не указан', 'format-ambiguous': 'формат работы неоднозначен',
   'salary-invalid': 'некорректная вилка зарплаты', 'salary-range-overlaps-floor': 'вилка пересекает порог', 'salary-open-range': 'вилка без нижней границы',
   'pay-period-unknown': 'период оплаты не указан', 'pay-period-not-comparable': 'оплата не помесячная',
@@ -42,6 +41,7 @@ const LABELS = {
   'assessment-unsubstantiated': 'нет цитаты из описания', 'role-adjacent': 'смежная роль', 'role-unknown': 'роль не определена',
   'requirements-unknown': 'требования неясны', 'requirements-partial': 'частичное соответствие требованиям',
   'requirements-mismatch': 'проверить соответствие требованиям', 'route-unknown': 'маршрут отклика не определён',
+  'skill-unconfirmed': 'не подтверждён обязательный навык',
   'language-unknown': 'язык не подтверждён', 'page-unchecked': 'страница не проверена',
   'semantic-uncertain': 'проверить правило', 'source-conflict': 'данные источников расходятся',
 };
@@ -88,7 +88,7 @@ const letterAnchor = n => `letter-${n}`;
 // The vacancy link is already in the title column; this column holds only the route and notes.
 function howToApply(r, letterNo) {
   const parts = [];
-  const contacts = (r.contacts || []).map(c => (typeof c === 'string' ? c : c.value || c.handle)).filter(Boolean);
+  const contacts = (r.contacts || []).filter(verifiedContact).map(c => c.value);
   if (contacts.length) parts.push(cell(`контакт: ${contacts.join(', ')}`));
   if (r.source_kind === 'telegram' && r.origin?.url && r.origin.page_status === 'ok' && !r.origin.closed_signal) parts.push(link('первоисточник', stripTracking(r.origin.url)));
   if (!contacts.length && r.response_route === 'page') parts.push('через страницу вакансии');

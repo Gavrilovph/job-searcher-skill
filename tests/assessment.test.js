@@ -15,7 +15,8 @@ function sample({ raw, text, profile, assessment }) {
   const role = assessment.role || 'match';
   const a = { opportunity_id: o.opportunity_id, input_hash: assessmentHash(o,p), role,
     requirements: assessment.requirements || 'match', summary: 'Оценка требований',
-    evidence: [{ snapshot_id: v.id, criterion: 'role', classification: role, quote: text?.trim() || v.title }] };
+    evidence: [{ snapshot_id: v.id, criterion: 'role', classification: role, quote: text?.trim() || v.title },
+      { snapshot_id: v.id, criterion: 'requirements', classification: assessment.requirements || 'match', quote: text?.trim() || v.title }] };
   if (assessment.language) a.evidence.push({ snapshot_id: v.id, criterion: 'language', classification: 'primary', term: assessment.language, quote: text });
   const index = indexAssessments({ schema_version: 1, assessments: [a] }, [o]);
   return { o, p, a: index.get(o.opportunity_id) };
@@ -50,4 +51,17 @@ test('a second snapshot can close a vacancy', () => {
   const { o, p } = sample(SEARCH_CASES[0]);
   o.snapshots.push({ ...o.snapshots[0], availability: { closed_signal: true, page_status: 'ok' } });
   assert.equal(evaluate(o, p, now).blocked_reason, 'freshness-closed');
+});
+
+test('role and requirements each need body evidence, required skills need confirmation', () => {
+  const { o, p, a } = sample({ text: 'Ищем аналитика со знанием Kafka', assessment: {} });
+  const [role, requirements] = a.evidence;
+  for (const evidence of [[role], [{ ...role, classification: 'mismatch', quote: o.title }, requirements],
+    [role, { ...requirements, quote: 'а' }]]) {
+    assert.equal(evaluate(o, p, now, { ...a, role: evidence[0].classification, evidence }).decision, 'needs_review');
+  }
+  a.evidence.push({ ...role, criterion: 'skill', term: 'Kafka', classification: 'required' });
+  assert.ok(evaluate(o, p, now, a).review_reasons.includes('skill-unconfirmed:Kafka'));
+  p.skills = ['Kafka'];
+  assert.equal(evaluate(o, p, now, { ...a, input_hash: assessmentHash(o, p) }).decision, 'pass');
 });

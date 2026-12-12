@@ -7,7 +7,7 @@
     "applied_at": null,
     "cover_letter_draft": "Здравствуйте! ...",
     "notes": "Stage 1: drafts only",
-    "draft_hash": "37ff7ee4d09abe7e45f2e6df33df5f2d71a3ed7c1f22e82c7bf975a98220098f"
+    "draft_hash": "a168131423d1cb15c2376fbdbaf583106984c998fc1a3d9f5be5831713a414f7"
   },
   {
     "opportunity_id": "src:threads:C1abcXYZ",
@@ -17,6 +17,6 @@
     "applied_at": null,
     "cover_letter_draft": "Hello, team!\nI am a product analyst.",
     "notes": "Stage 1: drafts only",
-    "draft_hash": "433eba17309268e79ab65fc9102be54c367b9e6d996f86a98eebd606f76ea640"
+    "draft_hash": "bd4d642e20d4b7f45b17b601950de25f7d1f25551a26bb9681755423ca10e0c4"
   }
 ]

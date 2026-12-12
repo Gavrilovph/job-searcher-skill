@@ -2,8 +2,8 @@ import { norm, termRegex, sections, quote, closedMarker, OPTIONAL_MARKERS, NEGAT
 import { assessFreshness } from './freshness.js';
 import { checkSalary } from './salary.js';
 import { normCompany } from './dedup.js';
-import { sourceIdOf } from './normalize.js';
-import { verifyAssessment } from './assessment.js';
+import { sourceIdOf, hasContact } from './normalize.js';
+import { verifyAssessment, supportsViolation, confirmedSkill } from './assessment.js';
 
 // Every evaluation produces exactly one result per criterion, in this order.
 export const MANDATORY_CRITERIA = Object.freeze(['experience', 'role', 'geo', 'work_format', 'salary', 'global_blockers', 'tech_blockers', 'freshness', 'history', 'work_permit', 'english', 'language', 'assessment', 'response_route']);
@@ -52,8 +52,15 @@ function context(hit) {
   while (start > sec.start && !/[.!?;\n]/.test(t[start - 1])) start--;
   let end = hit.index + hit.match.length;
   while (end < secEnd && !/[.!?;\n]/.test(t[end])) end++;
-  const sentence = t.slice(start, end);
-  const clause = t.slice(start, hit.index).split(/[,:]/).at(-1);
+  // Keep lists ("required: SQL, SAP") together unless a qualifier could
+  // apply to a different part of the sentence.
+  const whole = t.slice(start, end);
+  const qualified = OPTIONAL_MARKERS.test(whole);
+  const split = qualified ? /,|\s+(?:но|а|и|but|while|whereas|and)\s+/iu : /,/;
+  const before = t.slice(start, hit.index).split(split).at(-1);
+  const after = t.slice(hit.index + hit.match.length, end).split(split)[0];
+  const sentence = qualified ? before + hit.match + after : whole;
+  const clause = before.split(':').at(-1);
   return { sentence, clause };
 }
 
@@ -120,18 +127,19 @@ function role(o, p, docs, a) {
   return res('role', 'review', 'role-' + a.role, { ...basis, complete: a.role !== 'unknown' });
 }
 
-function assessment(a) {
+function assessment(a, profile) {
   if (a.reason) return res('assessment', 'review', a.reason, { complete: false });
   const rules = a.evidence.filter(e => e.criterion === 'semantic_rule');
-  const violation = rules.find(e => e.classification === 'violation');
+  const violation = rules.find(e => e.classification === 'violation' && supportsViolation(e, rules));
   if (violation) return res('assessment', 'block', 'semantic-rule:' + violation.term, { evidence: violation.quote, source_id: violation.snapshot_id });
   if (rules.length) return res('assessment', 'review', 'semantic-uncertain:' + rules[0].term, { evidence: rules[0].quote });
+  const gap = a.evidence.find(e => e.criterion === 'skill' && e.classification === 'required' && !confirmedSkill(profile, e.term));
+  if (gap) return res('assessment', 'review', 'skill-unconfirmed:' + gap.term, { evidence: gap.quote, source_id: gap.snapshot_id });
   return res('assessment', a.requirements === 'match' ? 'pass' : 'review', 'requirements-' + a.requirements, { evidence: a.summary });
 }
 
 function responseRoute(o) {
-  const contact = (o.contacts || []).some(c => c.value?.trim());
-  if (contact && o.response_route !== 'unknown') return res('response_route', 'pass', 'contact');
+  if (o.response_route === 'contact' && hasContact(o)) return res('response_route', 'pass', 'contact');
   if (o.response_route === 'page' && (o.url || o.post_url || o.tg_message_link || o.origin?.url)) return res('response_route', 'pass', 'page');
   return res('response_route', 'review', 'route-unknown', { complete: false });
 }
@@ -215,9 +223,11 @@ function workFormat(o, p, docs) {
   const allowed = p.work_format || [];
   if (!allowed.length) return res('work_format', 'skip', 'work-format-not-configured');
   let f = o.work_format, basis = 'field';
-  if (f === 'unknown') { f = detectFormat(docs.map(d => `${d.title}\n${d.description || ''}`).join('\n')); basis = 'text'; }
+  const text = detectFormat(docs.map(d => `${d.title}\n${d.description || ''}`).join('\n'));
+  const fields = new Set((o.snapshots || [o]).map(s => s.work_format).filter(f => f && f !== 'unknown'));
+  if (fields.size > 1 || text === 'mixed' || (text !== 'unknown' && fields.size && !fields.has(text))) return res('work_format', 'review', 'format-ambiguous');
+  if (f === 'unknown') { f = fields.values().next().value || text; basis = fields.size ? 'field' : 'text'; }
   if (f === 'unknown') return res('work_format', 'review', 'format-not-stated', { complete: false });
-  if (f === 'mixed') return res('work_format', 'review', 'format-ambiguous');
   return allowed.includes(f)
     ? res('work_format', 'pass', 'work-format-match', { evidence: `${f} (${basis})` })
     : res('work_format', 'block', 'work-format-mismatch:' + f, { evidence: `${f} (${basis})`, source_id: o.id });
@@ -264,9 +274,9 @@ function techBlockers(o, p, docs) {
   for (const t of list) {
     const usable = docs.flatMap(d => d.evidence.filter(e => e.criterion === 'tech_blocker' && e.term.toLowerCase() === t.toLowerCase())
       .map(e => ({ ...e, source_id: d.id })));
-    const req = usable.find(e => e.classification === 'required');
+    const req = usable.find(e => e.classification === 'required' && !OPTIONAL_MARKERS.test(e.quote) && !NEGATION_MARKERS.test(e.quote));
     if (req) return res('tech_blockers', 'block', 'blocker-tech:' + t, { evidence: req.quote, source_id: req.source_id });
-    if (usable.some(e => e.classification === 'ambiguous')) ambiguous.push({ term: t, reason: 'semantic-ambiguous' });
+    if (usable.some(e => ['ambiguous', 'required'].includes(e.classification))) ambiguous.push({ term: t, reason: 'semantic-ambiguous' });
 
     const hits = findTerm(docs, t);
     const classes = hits.map(h => {
@@ -409,7 +419,7 @@ function requiredLanguage(text, lang, inTitle) {
       for (const m of text.matchAll(new RegExp(src, /^[A-Z]/.test(name) ? 'gu' : 'giu'))) {
         const hit = { text, index: m.index, match: m[0], field: 'description' };
         const { sentence } = context(hit);
-        if (OPTIONAL_MARKERS.test(sentence) || sectionKind(hit) === 'optional') continue;
+        if (OPTIONAL_MARKERS.test(sentence) || isNegated(hit) || sectionKind(hit) === 'optional') continue;
         if (/^[A-Z]/.test(name) || RU_LEVEL.test(sentence)) return m;
       }
     }
@@ -433,7 +443,12 @@ function language(o, p, docs) {
   const evidence = docs.flatMap(d => d.evidence.filter(e => e.criterion === 'language'));
   const foreignRequired = evidence.find(e => e.classification === 'required' && !allowed.includes(e.term));
   const primary = evidence.filter(e => e.classification === 'primary');
-  if (foreignRequired) return res('language', 'block', 'language-required:' + foreignRequired.term, { evidence: foreignRequired.quote });
+  if (foreignRequired) {
+    const { term, quote, snapshot_id } = foreignRequired;
+    const supported = LANGUAGE_NAMES[term]?.some(name => new RegExp(nameRegex(name), 'iu').test(quote));
+    if (!supported || OPTIONAL_MARKERS.test(quote) || NEGATION_MARKERS.test(quote)) return res('language', 'review', 'language-unknown');
+    return res('language', 'block', 'language-required:' + term, { evidence: quote, source_id: snapshot_id });
+  }
   if (!primary.length) return res('language', 'review', 'language-unknown', { complete: false });
   if (primary.some(e => allowed.includes(e.term))) return res('language', 'pass', 'vacancy-language-ok');
   return res('language', 'block', 'vacancy-language:' + primary[0].term, { evidence: primary[0].quote });
@@ -446,7 +461,7 @@ export function evaluate(o, p, now = new Date(), input) {
   const criteria = [
     experience(o, p, docs), role(o, p, docs, a), geo(o, p, docs), workFormat(o, p, docs), salary(o, p),
     globalBlockers(o, p, docs), techBlockers(o, p, docs), freshness(o, p, now), history(o),
-    workPermit(o, p, docs), english(o, p, docs), language(o, p, docs), assessment(a), responseRoute(o),
+    workPermit(o, p, docs), english(o, p, docs), language(o, p, docs), assessment(a, p), responseRoute(o),
   ];
   const blocks = criteria.filter(c => c.result === 'block');
   const review = criteria.filter(c => c.result === 'review' || !c.complete).map(c => c.reason_code);

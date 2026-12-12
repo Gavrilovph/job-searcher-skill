@@ -1,7 +1,7 @@
 // Ranking after hard filters: fit score (how well the known facts match) and completeness
 // (how much of the weighted picture is known). Unknown is not a misfit; a score is not a hiring probability.
-import { quoteVerified } from './assessment.js';
-import { termRegex, norm } from './text.js';
+import { quoteVerified, confirmedSkill } from './assessment.js';
+import { norm } from './text.js';
 import { normCompany } from './dedup.js';
 import { setting } from './config.js';
 
@@ -51,7 +51,7 @@ function skillScores(r, p) {
     const list = [...terms[kind].values()];
     if (!have.length) return { score: null, basis: 'profile skills not confirmed' };
     if (!list.length) return { score: null, basis: `no verified ${kind} skills` };
-    const matched = list.filter(t => have.some(s => termRegex(s).test(norm(t))));
+    const matched = list.filter(t => confirmedSkill(p, t));
     return { score: Math.round((matched.length / list.length) * 100) / 100, basis: `${matched.length}/${list.length}: ${list.map(t => (matched.includes(t) ? `+${t}` : `-${t}`)).join(', ')}` };
   };
   return { mandatory_skills: score('required'), desirable_skills: score('optional') };

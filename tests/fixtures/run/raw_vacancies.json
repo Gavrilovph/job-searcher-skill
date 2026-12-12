@@ -49,7 +49,7 @@
     "full_description": "Ищем системного аналитика в финтех-команду. Удалённо, из любой точки. Пишите @hr_maria."
   },
   {
-    "platform": "threads", "page_status": "ok", "response_route": "contact", "contacts": [{"type":"telegram","value":"@team"}], "post_url": "https://www.threads.com/@hr_anna/post/C1abcXYZ",
+    "platform": "threads", "page_status": "ok", "response_route": "contact", "contacts": [{"type":"telegram","value":"@team","source_url":"https://www.threads.com/@hr_anna/post/C1abcXYZ"}], "post_url": "https://www.threads.com/@hr_anna/post/C1abcXYZ",
     "posted_date": "2026-12-07T12:00:00Z", "title": "Product analyst", "work_format": "remote",
     "full_description": "Remote. We need a product analyst for a B2B SaaS. SQL, A/B tests."
   },
