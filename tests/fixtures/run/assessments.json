@@ -17,6 +17,21 @@
       ]
     },
     {
+      "opportunity_id": "src:hh:1002",
+      "input_hash": "f09fa703b9ca9d8b25995f50889058b52f0fc86889aaec6697b39ebda3f2eac9",
+      "role": "match",
+      "requirements": "match",
+      "summary": "Профиль соответствует",
+      "evidence": [
+        {
+          "criterion": "role",
+          "classification": "match",
+          "snapshot_id": "hh_1002",
+          "quote": "Ищем начинающего аналитика."
+        }
+      ]
+    },
+    {
       "opportunity_id": "src:hh:1003",
       "input_hash": "655b72c2c39654535b5bf61951595514d55b2b287b5c7c8939c06a33860f1847",
       "role": "match",
@@ -28,6 +43,21 @@
           "classification": "match",
           "snapshot_id": "hh_1003",
           "quote": "Требования:\nОпыт работы с SAP обязателен."
+        }
+      ]
+    },
+    {
+      "opportunity_id": "src:hh:1004",
+      "input_hash": "7c4e4c9fd0ffeec26e48a14790f1b6b24e96425de916579087b123c057425cbf",
+      "role": "match",
+      "requirements": "match",
+      "summary": "Профиль соответствует",
+      "evidence": [
+        {
+          "criterion": "role",
+          "classification": "match",
+          "snapshot_id": "hh_1004",
+          "quote": "Удалённо по РФ. Требования:\nSQL, BPMN."
         }
       ]
     },

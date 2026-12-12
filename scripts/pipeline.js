@@ -3,8 +3,8 @@
 // Data-dir commands: init | status | metrics <data_dir>; feedback <data_dir> add|undo|list
 // Run-dir commands:  plan | collect | normalize | dedup | evaluate | all | enrich | report | finish <run_dir>; enrich-apply <run_dir> <file>
 // Options: --now=ISO --report=path.md --days=N
-import { existsSync, readFileSync, readdirSync, appendFileSync, realpathSync, rmSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, readFileSync, readdirSync, lstatSync, realpathSync, rmSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadPermissions, isAllowed, EXTERNAL_ACTIONS } from './permissions.js';
 import { normalizeProfile } from './profile.js';
@@ -13,8 +13,8 @@ import { normUrl, dedupVacancies, historyFromProfile } from './dedup.js';
 import { evaluate, precheck } from './filter.js';
 import { assertValid, validate, loadSchema } from './validate.js';
 import { generateReport } from './report.js';
-import { atomicWrite, readJson as readJsonPath, writeJson as writeJsonPath, appendJsonl, readJsonl, replaceRunRecords, sha256 } from './storage.js';
-import { createRun, recover, hasState, loadState, updateState, startPhase, reopenFinish, finishPhase, failPhase, completeRun, dataDirOf } from './state.js';
+import { atomicWrite, readJson as readJsonPath, writeJson as writeJsonPath, readJsonl, replaceRunRecords, sha256, releaseLock } from './storage.js';
+import { createRun, recover, hasState, loadState, updateState, startPhase, checkOwner, changedPhase, digest, lockPath, finishPhase, failPhase, completeRun, dataDirOf } from './state.js';
 import { loadSources, saveSources, scanPlan, reconcileLedger, applyLedger, recordLinks, useCachedLinks, enrichmentQueue } from './sources.js';
 import { runMetrics, aggregateMetrics, journalEntry } from './metrics.js';
 import { setting } from './config.js';
@@ -66,6 +66,11 @@ export function loadProfile(dir) {
 export function stepPlan(dir, { now, profile }) {
   const plan = { schema_version: 1, generated_at: now.toISOString(), sources: scanPlan(profile, loadSources(dataDirOf(dir)), now) };
   writeJson(dir, FILES.plan, plan);
+  if (hasState(dir)) updateState(dir, s => {
+    s.profile_sha256 = digest(dir, FILES.profile);
+    s.plan_sha256 = digest(dir, FILES.plan);
+    s.raw_sha256 = null;
+  }, now);
   return { sources: plan.sources.map(s => `${s.source_id}:${s.mode}`) };
 }
 
@@ -146,6 +151,16 @@ export function stepEnrichApply(dir, { now, input }) {
     updated++;
   }
   writeJson(dir, FILES.raw, raw);
+  if (existsSync(join(dir, FILES.enrichment))) {
+    const queue = readJson(dir, FILES.enrichment);
+    for (const round of queue.rounds) {
+      for (const batch of round.batches) batch.items = batch.items.filter(i => !matched.has(urlKey(i.url)));
+      round.batches = round.batches.filter(b => b.items.length);
+    }
+    queue.rounds = queue.rounds.filter(r => r.batches.length);
+    queue.total = queue.rounds.reduce((n, r) => n + r.batches.reduce((m, b) => m + b.items.length, 0), 0);
+    writeJson(dir, FILES.enrichment, queue);
+  }
   return { input: byUrl.size, updated, unmatched: [...byUrl.keys()].filter(k => !matched.has(k)) };
 }
 
@@ -236,39 +251,63 @@ function coverage(dir) {
   return reconcileLedger(assertValid('sources-ledger', readJson(dir, FILES.ledger)), optional(dir, FILES.plan, { sources: [] }).sources);
 }
 
-export function stepReport(dir, { now, profile, reportPath }) {
-  const { markdown, stats } = generateReport({
+function reportOutput(dir, profile, now) {
+  return generateReport({
     filtered: readJson(dir, FILES.filtered),
     ledger: coverage(dir),
     applyResults: optional(dir, FILES.applyResults, []),
     profile, now,
   });
+}
+
+function safeReportPath(dir, path) {
+  const state = hasState(dir) && loadState(dir);
+  const base = resolve(state ? dataDirOf(dir) : dir, 'reports');
+  if (dirname(resolve(path)) !== base || !basename(path).endsWith('.md') ||
+      (existsSync(base) && lstatSync(base).isSymbolicLink())) throw new Error('report must be an .md file in the reports directory');
+  if (state && basename(path) === state.run_id.slice(0, 10) + '.md') return join(base, state.run_id + '.md');
+  if (state && basename(path) !== state.run_id + '.md') throw new Error('report name must match run_id');
+  return resolve(path);
+}
+
+export function stepReport(dir, { now, profile, reportPath }) {
+  const { markdown, stats } = reportOutput(dir, profile, now);
+  if (reportPath) reportPath = safeReportPath(dir, reportPath);
   atomicWrite(join(dir, FILES.report), markdown);
   if (reportPath) atomicWrite(reportPath, markdown);
   return { ...stats, path: reportPath || join(dir, FILES.report) };
 }
 
 // Persists the run: source watermarks + link cache, jsonl history, metrics, journal, lock release.
-// Repeating finish is a no-op; after evaluate/report were re-run (finish reopened) it replaces this run's history and journal entry.
+// Replays replace this run only. The planned scan boundary does not move on retries.
 export function stepFinish(dir, { now, profile }) {
   const state = loadState(dir);
-  if (state.phases.finish.status === 'completed') return { already_finished: true, status: state.status, metrics: state.metrics };
+  if (state.phases.finish.status === 'completed') {
+    releaseLock(lockPath(dataDirOf(dir)), state.run_id);
+    if (!state.pruned && state.phases.report.counts?.path) pruneRun(dir, state.phases.report.counts.path, now);
+    return { already_finished: true, status: state.status, metrics: state.metrics };
+  }
   if (state.phases.report.status !== 'completed') throw new Error('finish requires a completed report phase');
+  const stale = changedPhase(dir, state);
+  if (stale) throw new Error('stale run: redo ' + stale);
+  const report = state.phases.report;
+  const path = report.counts.path;
+  if (path !== join(dir, FILES.report)) safeReportPath(dir, path);
+  const expected = reportOutput(dir, profile, new Date(report.finished_at)).markdown;
+  if (sha256(expected) !== report.sha256 || !existsSync(path) || readFileSync(path, 'utf8') !== expected) throw new Error('stale or missing report copy');
   const dataDir = dataDirOf(dir), runId = state.run_id;
   const normalized = readJson(dir, FILES.normalized), opportunities = readJson(dir, FILES.opportunities), filtered = readJson(dir, FILES.filtered);
   const ledger = coverage(dir);
   const applyResults = assertValid('apply-results', optional(dir, FILES.applyResults, []));
   const plan = optional(dir, FILES.plan, { sources: [] }).sources;
 
-  const sourcesAppliedAt = state.phases.finish.sources_applied_at;
-  let changes = [];
-  if (sourcesAppliedAt) saveSources(dataDir, recordLinks(loadSources(dataDir), normalized.vacancies));
-  else {
-    const applied = applyLedger(loadSources(dataDir), ledger, plan, profile, new Date(optional(dir, FILES.plan, {}).generated_at || state.created_at));
-    changes = applied.changes;
-    saveSources(dataDir, recordLinks(applied.sources, normalized.vacancies));
+  for (const file of [STORE.vacancies, STORE.applications, STORE.feedback]) {
+    const { errors } = readJsonl(join(dataDir, file));
+    if (errors.length) throw new Error(file + ': corrupt lines ' + errors.map(e => e.line).join(', '));
   }
-
+  const applied = applyLedger(loadSources(dataDir), ledger, plan, profile, new Date(optional(dir, FILES.plan, {}).generated_at || state.created_at));
+  const changes = applied.changes;
+  startPhase(dir, 'finish', now);
   replaceRunRecords(join(dataDir, STORE.vacancies), runId, [
     ...normalized.vacancies.map(v => ({ type: 'observation', run_id: runId, observed_at: v.discovered_at, vacancy: v })),
     ...filtered.results.map(r => ({ type: 'decision', run_id: runId, opportunity_id: r.opportunity_id, member_ids: r.member_ids, identity_keys: r.identity_keys, decision: r.evaluation.decision, blocked_reason: r.evaluation.blocked_reason, review_reasons: r.evaluation.review_reasons, evaluated_at: r.evaluation.evaluated_at })),
@@ -282,21 +321,21 @@ export function stepFinish(dir, { now, profile }) {
   const entry = journalEntry({ state: { ...state, status, updated_at: now.toISOString() }, ledger, metrics, profile, timeZone: setting(profile, 'timezone') });
   const journal = existsSync(journalPath) ? readFileSync(journalPath, 'utf8') : '';
   const at = journal.indexOf(`### ${runId}\n`);
-  if (at === -1) appendFileSync(journalPath, '\n' + entry);
+  if (at === -1) atomicWrite(journalPath, journal + '\n' + entry);
   else {
     const next = journal.indexOf('\n### ', at + 1);
     atomicWrite(journalPath, journal.slice(0, at) + entry + (next === -1 ? '' : journal.slice(next)));
   }
-  const counts = sourcesAppliedAt ? state.phases.finish.counts : { watermarks: changes.filter(c => c.watermark === 'advanced').length };
-  finishPhase(dir, 'finish', { counts, now });
+  checkOwner(dir);
+  saveSources(dataDir, recordLinks(applied.sources, normalized.vacancies));
   completeRun(dir, { status, metrics, now });
   const pruned = pruneRun(dir, state.phases.report.counts.path, now);
-  return { status, watermarks: changes, metrics, pruned, profile_updates: { last_run_date: now.toISOString().slice(0, 10) } };
+  return { status, watermarks: changes, metrics, pruned, profile_updates: { last_run_date: runId.slice(0, 10), ...(ledger.sources.some(s => s.source_id === 'discovery' && s.status === 'checked') ? { last_full_discovery_date: runId.slice(0, 10) } : {}) } };
 }
 
 // report.md goes only when the report was also written elsewhere (--report).
 function pruneRun(dir, reportPath, now) {
-  const names = [...PRUNE_AFTER_FINISH, ...(reportPath !== join(dir, FILES.report) ? [FILES.report] : [])].filter(n => existsSync(join(dir, n)));
+  const names = [...PRUNE_AFTER_FINISH, ...(reportPath !== join(dir, FILES.report) && existsSync(reportPath) && existsSync(join(dir, FILES.report)) && readFileSync(reportPath, 'utf8') === readFileSync(join(dir, FILES.report), 'utf8') ? [FILES.report] : [])].filter(n => existsSync(join(dir, n)));
   names.forEach(n => rmSync(join(dir, n), { recursive: true, force: true }));
   updateState(dir, s => { s.pruned = names; }, now);
   return names;
@@ -308,13 +347,19 @@ const PHASE_OF = { stepNormalize: 'normalize', stepDedup: 'dedup', stepEvaluate:
 function tracked(step, dir, ctx) {
   const phase = PHASE_OF[step.name];
   const track = phase && hasState(dir);
-  if (track) {
-    reopenFinish(dir, ctx.now);
-    startPhase(dir, phase, ctx.now);
-  }
+  if (track) startPhase(dir, phase, ctx.now);
   try {
+    if (track && phase !== 'normalize') {
+      const handoff = { evaluate: 'assess', report: 'drafts' }[phase];
+      const stale = changedPhase(dir, loadState(dir), handoff || phase);
+      if (stale) throw new Error('stale run: redo ' + stale);
+    }
     const result = step(dir, ctx);
-    if (track) finishPhase(dir, phase, { counts: result, now: ctx.now });
+    if (track) {
+      if (phase === 'evaluate') finishPhase(dir, 'assess', { counts: { unassessed: result.unassessed }, now: ctx.now });
+      if (phase === 'report') finishPhase(dir, 'drafts', { now: ctx.now });
+      finishPhase(dir, phase, { counts: result, now: ctx.now });
+    }
     return result;
   } catch (e) {
     if (track) failPhase(dir, phase, e.message, ctx.now);
@@ -329,7 +374,11 @@ function closeCollect(dir, now) {
   const profileHash = sha256(readFileSync(join(dir, FILES.profile), 'utf8'));
   const raw = readJson(dir, FILES.raw).length;
   updateState(dir, s => {
+    if (s.plan_sha256 && (s.profile_sha256 !== profileHash || s.plan_sha256 !== digest(dir, FILES.plan))) throw new Error('stale run: redo plan');
     s.profile_sha256 = profileHash;
+    s.raw_sha256 = digest(dir, FILES.raw);
+    if (s.phases.enrich?.status === 'in_progress' && optional(dir, FILES.enrichment, {}).total > 0) throw new Error('enrichment queue is not empty');
+    s.phases.enrich = { ...s.phases.enrich, status: 'completed', finished_at: now.toISOString() };
     s.phases.collect = { ...s.phases.collect, status: ledgerOk ? 'completed' : 'partial', finished_at: now.toISOString(), counts: { raw, ledger: ledgerOk } };
   }, now);
 }
@@ -341,13 +390,33 @@ const RUN_STEPS = {
 
 export function runPipeline(command, dir, { now = new Date(), permissions, reportPath, input } = {}) {
   if (!RUN_STEPS[command]) throw new Error(`unknown command "${command}" (expected ${[...Object.keys(RUN_STEPS), 'init', 'status', 'metrics'].join(' | ')})`);
-  if (command !== 'finish' && hasState(dir) && loadState(dir).pruned) throw new Error(`run ${dir} was pruned after finish (${loadState(dir).pruned.join(', ')}); start a new run`);
+  const state = hasState(dir) && loadState(dir);
+  if (state && state.phases.finish.status === 'completed') {
+    if (command !== 'finish') throw new Error('run was pruned after finish; start a new run');
+  } else if (state) checkOwner(dir);
   const policy = policyOf(permissions);
   const { profile, warnings } = loadProfile(dir);
-  if (hasState(dir) && command === 'plan') startPhase(dir, 'collect', now);
+  if (state && ['plan', 'collect'].includes(command)) startPhase(dir, 'collect', now);
+  if (state && command === 'enrich-apply' && !existsSync(join(dir, FILES.enrichment))) throw new Error('run enrich first');
+  if (state && ['enrich', 'enrich-apply'].includes(command)) startPhase(dir, 'enrich', now);
   if (RUN_STEPS[command][0] === stepNormalize) closeCollect(dir, now);
   const out = { command, run_dir: dir, now: now.toISOString(), policy, profile_warnings: warnings };
   for (const step of RUN_STEPS[command]) out[step.name.replace(/^step/, '').toLowerCase()] = tracked(step, dir, { now, policy, profile, reportPath, input });
+  if (state && command === 'collect') {
+    finishPhase(dir, 'collect', { counts: out.collect, now });
+    updateState(dir, s => { s.raw_sha256 = digest(dir, FILES.raw); }, now);
+  }
+  if (state && ['enrich', 'enrich-apply'].includes(command)) {
+    const pending = readJson(dir, FILES.enrichment);
+    const queue = { total: pending.total, rounds: pending.rounds.length };
+    updateState(dir, s => {
+      s.raw_sha256 = digest(dir, FILES.raw);
+      const p = s.phases.enrich;
+      p.counts = queue;
+      if (!queue.total) Object.assign(p, { status: 'completed', finished_at: now.toISOString() });
+    }, now);
+    if (command === 'enrich-apply') out.remaining = queue.total;
+  }
   return out;
 }
 

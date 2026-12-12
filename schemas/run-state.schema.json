@@ -10,12 +10,17 @@
     "created_at": { "type": "string", "format": "date-time" },
     "updated_at": { "type": "string", "format": "date-time" },
     "status": { "enum": ["in_progress", "partial", "completed", "failed"] },
+    "plan_sha256": { "type": ["string", "null"] },
+    "raw_sha256": { "type": ["string", "null"] },
     "profile_sha256": { "type": ["string", "null"] },
     "phases": {
       "type": "object",
       "required": ["collect", "normalize", "dedup", "evaluate", "report", "finish"],
       "properties": {
         "collect": { "$ref": "#/$defs/phase" },
+        "enrich": { "$ref": "#/$defs/phase" },
+        "assess": { "$ref": "#/$defs/phase" },
+        "drafts": { "$ref": "#/$defs/phase" },
         "normalize": { "$ref": "#/$defs/phase" },
         "dedup": { "$ref": "#/$defs/phase" },
         "evaluate": { "$ref": "#/$defs/phase" },
@@ -38,7 +43,8 @@
         "finished_at": { "type": ["string", "null"], "format": "date-time" },
         "counts": { "type": ["object", "null"] },
         "error": { "type": ["string", "null"] },
-        "sources_applied_at": { "type": ["string", "null"], "format": "date-time", "description": "finish only: scan windows were already advanced by this run; a re-finish keeps them" }
+        "sha256": { "type": ["string", "null"] },
+        "ledger_sha256": { "type": ["string", "null"] }
       }
     }
   }

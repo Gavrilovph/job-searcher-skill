@@ -37,7 +37,6 @@ export function replaceRunRecords(path, runId, records) {
   const { records: all, errors } = readJsonl(path);
   if (errors.length) throw new Error(`${path}: corrupt lines ${errors.map(e => e.line).join(', ')}, not rewriting`);
   const kept = all.filter(r => r.run_id !== runId);
-  if (kept.length === all.length) return appendJsonl(path, records);
   atomicWrite(path, [...kept, ...records].map(r => JSON.stringify(r) + '\n').join(''));
   return records.length;
 }
@@ -59,8 +58,7 @@ export function acquireLock(path, owner, { now = new Date(), staleMs }) {
     if (e.code !== 'EEXIST') throw e;
   }
   const holder = readJson(path);
-  if (holder.run_id === owner.run_id) return { acquired: true, took_over: null };
-  if (now - new Date(holder.acquired_at) < staleMs) throw new LockError(`another run holds the lock: ${holder.run_id} since ${holder.acquired_at}`, holder);
+  if (!Number.isFinite(Date.parse(holder.acquired_at)) || now - new Date(holder.acquired_at) < staleMs) throw new LockError(`another run holds the lock: ${holder.run_id} since ${holder.acquired_at}`, holder);
   atomicWrite(path, body);
   return { acquired: true, took_over: holder };
 }

@@ -215,3 +215,75 @@ test('status/init via data-dir commands refuse a non-search_only policy', () => 
   assert.throws(() => runDataCommand('init', dir, { now: NOW, permissions: { execution_mode: 'auto_apply', permissions: {} } }), /search_only/);
   assert.equal(createRun(dir, { now: NOW }).run_id, '2026-12-10');
 });
+
+test('edited inputs and missing report copies stop finish before persisting', () => {
+  for (const [file, phase] of [[FILES.raw, 'normalize'], [FILES.profile, 'plan'], [FILES.assessments, 'assess'], [FILES.applyResults, 'drafts'], [FILES.ledger, 'report'], [FILES.report, 'report']]) {
+    const r = newRun();
+    for (const cmd of ['plan', 'all', 'report']) runPipeline(cmd, r.runDir, { now: NOW });
+    const path = join(r.runDir, file);
+    writeFileSync(path, readFileSync(path, 'utf8') + ' ');
+    assert.equal(recover(r.dataDir).next_phase, phase, file);
+    assert.throws(() => runPipeline('finish', r.runDir, { now: LATER }), /stale/);
+    assert.ok(!existsSync(join(r.dataDir, 'sources.json')));
+  }
+});
+
+test('missing assessment and required drafts are resumable phases', () => {
+  const r = newRun();
+  for (const cmd of ['plan', 'normalize', 'dedup']) runPipeline(cmd, r.runDir, { now: NOW });
+  writeFileSync(join(r.runDir, FILES.assessments), '{"schema_version":1,"assessments":[]}');
+  assert.equal(recover(r.dataDir).next_phase, 'assess');
+  cpSync(join(FIXTURE, FILES.assessments), join(r.runDir, FILES.assessments));
+  runPipeline('evaluate', r.runDir, { now: NOW });
+  writeFileSync(join(r.runDir, FILES.applyResults), '[]');
+  assert.equal(recover(r.dataDir).next_phase, 'drafts');
+});
+
+test('corrupt history cannot advance scan state and retry uses start time', () => {
+  const r = newRun();
+  for (const cmd of ['plan', 'all', 'report']) runPipeline(cmd, r.runDir, { now: NOW });
+  const apps = join(r.dataDir, STORE.applications);
+  writeFileSync(apps, 'invalid');
+  assert.throws(() => runPipeline('finish', r.runDir, { now: LATER }), /corrupt/);
+  assert.ok(!existsSync(join(r.dataDir, 'sources.json')));
+  assert.ok(!existsSync(join(r.dataDir, STORE.vacancies)));
+  writeFileSync(apps, '');
+  runPipeline('finish', r.runDir, { now: LATER });
+  assert.equal(JSON.parse(readFileSync(join(r.dataDir, 'sources.json'))).sources.hh.last_successful_scan_at, NOW.toISOString());
+});
+
+test('managed collect → enrich → apply resumes and invalidates older evaluation', () => {
+  const r = newRun(), run = (cmd, extra) => runPipeline(cmd, r.runDir, { now: NOW, ...extra });
+  run('plan');
+  const parts = join(r.runDir, FILES.parts);
+  mkdirSync(parts);
+  const url = 'https://hh.ru/vacancy/1009';
+  writeFileSync(join(parts, 'hh.json'), JSON.stringify([{ title: 'Необычная роль', platform: 'hh', url }]));
+  run('collect');
+  assert.equal(recover(r.dataDir).next_phase, 'enrich');
+  assert.equal(run('enrich').enrich.total, 1);
+  assert.throws(() => run('normalize'), /queue/);
+  const input = join(r.runDir, 'enriched.json');
+  writeFileSync(input, JSON.stringify({ [url]: { page_status: 'ok', text: 'Ищем системного аналитика', response_route: 'page' } }));
+  assert.equal(run('enrich-apply', { input }).remaining, 0);
+  assert.equal(recover(r.dataDir).next_phase, 'normalize');
+  run('normalize');
+  run('dedup');
+  assert.equal(recover(r.dataDir).next_phase, 'assess');
+});
+
+test('same-day export is unique, restricted to reports and checked before cleanup', () => {
+  const a = newRun();
+  fullRun(a);
+  const b = newRun(a.dataDir);
+  runPipeline('plan', b.runDir, { now: NOW });
+  runPipeline('all', b.runDir, { now: NOW });
+  assert.throws(() => runPipeline('report', b.runDir, { now: NOW, reportPath: join(b.dataDir, 'profile.md') }), /reports directory/);
+  const out = runPipeline('report', b.runDir, { now: NOW, reportPath: join(b.dataDir, 'reports', '2026-12-10.md') });
+  assert.ok(out.report.path.endsWith('2026-12-10-2.md'));
+  assert.match(readFileSync(out.report.path, 'utf8'), /уже встречалась/);
+  writeFileSync(out.report.path, 'modified');
+  assert.equal(recover(b.dataDir).next_phase, 'report');
+  assert.throws(() => runPipeline('finish', b.runDir, { now: LATER }), /report copy/);
+  assert.ok(existsSync(join(b.runDir, FILES.raw)));
+});
