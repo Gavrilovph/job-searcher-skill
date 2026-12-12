@@ -133,7 +133,7 @@ function assessment(a, profile) {
   const violation = rules.find(e => e.classification === 'violation' && supportsViolation(e, rules));
   if (violation) return res('assessment', 'block', 'semantic-rule:' + violation.term, { evidence: violation.quote, source_id: violation.snapshot_id });
   if (rules.length) return res('assessment', 'review', 'semantic-uncertain:' + rules[0].term, { evidence: rules[0].quote });
-  const gap = a.evidence.find(e => e.criterion === 'skill' && e.classification === 'required' && !confirmedSkill(profile, e.term));
+  const gap = a.evidence.find(e => e.criterion === 'skill' && e.classification === 'required' && !confirmedSkill(profile, e));
   if (gap) return res('assessment', 'review', 'skill-unconfirmed:' + gap.term, { evidence: gap.quote, source_id: gap.snapshot_id });
   return res('assessment', a.requirements === 'match' ? 'pass' : 'review', 'requirements-' + a.requirements, { evidence: a.summary });
 }

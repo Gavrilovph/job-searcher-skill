@@ -27,7 +27,7 @@ test('locked 8 sections in order, Stage 1 sends = 0', () => {
   assert.deepEqual([...markdown.matchAll(/^## (.+?)(?: \[\d+\])?$/gm)].map(m => m[1]), SECTIONS);
   assert.match(markdown, /^## Авто-отклики \[0\]\nНет вакансий$/m);
   assert.match(markdown, /^## TG-сообщения отправлены \[0\]\nНет вакансий$/m);
-  assert.match(markdown, /^0 авто-откликов, 0 TG-сообщений, 3 вакансии требуют ручного отклика$/m);
+  assert.match(markdown, /^0 авто-откликов, 0 TG-сообщений, 2 вакансии требуют ручного отклика$/m);
 });
 
 test('manual list order: pass before review, then ready before needs_info, then higher fit', () => {
@@ -219,4 +219,16 @@ test('untrusted fields cannot add Markdown links, HTML or headings', () => {
   const { markdown } = generateReport(inputs);
   assert.doesNotMatch(markdown, /<img|\]\(https:\/\/fake|^## fake/m);
   assert.match(markdown, /&lt;img/);
+});
+
+test('recent publication does not imply availability of an unchecked page or original', () => {
+  const { inputs } = evaluated();
+  const review = inputs.filtered.results.find(r => r.evaluation.decision === 'needs_review');
+  for (const reason_code of ['origin-not-found', 'page-unavailable', 'page-unchecked']) {
+    const freshness = review.evaluation.criteria.find(c => c.criterion === 'freshness');
+    Object.assign(freshness, { reason_code, result: 'review', detail: { age_status: 'fresh', age_days: 1 } });
+    const row = generateReport(inputs).markdown.split('\n').find(l => l.includes('/fintech_hr/42'));
+    assert.ok(row.includes(labelOf(reason_code)));
+    assert.doesNotMatch(row, /актуальна/);
+  }
 });

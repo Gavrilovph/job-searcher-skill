@@ -27,6 +27,7 @@ export function quoteVerified(d, e) {
 }
 
 function allowed(e, a, p) {
+  if (e.profile_term && (e.criterion !== 'skill' || !p.skills?.includes(e.profile_term))) return false;
   switch (e.criterion) {
     case 'role': case 'requirements': return a[e.criterion] === e.classification;
     case 'semantic_rule': return p.semantic_rules?.includes(e.term) && ['violation', 'ambiguous'].includes(e.classification);
@@ -47,7 +48,18 @@ export function supportsViolation(e, rules) {
     !rules.some(r => r.term === e.term && r.classification === 'ambiguous');
 }
 
-export const confirmedSkill = (profile, term) => profile.skills?.some(s => termRegex(s).test(norm(term)));
+// The agent can cite the profile spelling separately from an inflected phrase.
+// Keep at least one shared word and never infer a match from a partial skill.
+export function confirmedSkill(profile, { term, profile_term }) {
+  const key = s => flat(s).toLowerCase();
+  if (profile.skills?.some(s => key(s) === key(term))) return true;
+  if (!profile_term || !profile.skills?.includes(profile_term)) return false;
+  const words = key(profile_term).split(' ');
+  const quoted = key(term).split(' ');
+  return words.length === quoted.length && words.length > 1 &&
+    words.some((w, i) => w.length >= 3 && w === quoted[i]) &&
+    words.every((w, i) => w === quoted[i] || (/^\p{Script=Cyrillic}{4}/u.test(w) && w.slice(0, 4) === quoted[i].slice(0, 4)));
+}
 
 export function verifyAssessment(o, profile, docs, a) {
   const invalid = reason => ({ reason, evidence: [] });

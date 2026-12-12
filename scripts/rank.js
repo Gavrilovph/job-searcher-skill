@@ -45,14 +45,14 @@ function skillScores(r, p) {
   for (const e of r.evaluation.evidence || []) {
     const d = docs.find(s => (s.snapshot_id || s.id) === e.snapshot_id);
     if (e.criterion !== 'skill' || !d || !terms[e.classification] || !quoteVerified(d, e)) continue;
-    terms[e.classification].set(norm(e.term).toLowerCase(), e.term);
+    terms[e.classification].set(norm(e.term).toLowerCase(), e);
   }
   const score = kind => {
     const list = [...terms[kind].values()];
     if (!have.length) return { score: null, basis: 'profile skills not confirmed' };
     if (!list.length) return { score: null, basis: `no verified ${kind} skills` };
-    const matched = list.filter(t => confirmedSkill(p, t));
-    return { score: Math.round((matched.length / list.length) * 100) / 100, basis: `${matched.length}/${list.length}: ${list.map(t => (matched.includes(t) ? `+${t}` : `-${t}`)).join(', ')}` };
+    const matched = list.filter(e => confirmedSkill(p, e));
+    return { score: Math.round((matched.length / list.length) * 100) / 100, basis: `${matched.length}/${list.length}: ${list.map(e => (matched.includes(e) ? '+' : '-') + e.term).join(', ')}` };
   };
   return { mandatory_skills: score('required'), desirable_skills: score('optional') };
 }

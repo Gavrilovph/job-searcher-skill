@@ -77,8 +77,12 @@ const platformOf = r => (r.source_kind === 'telegram' && r.source_channel ? `Tel
 const plural = (n, one, few, many) => (n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? few : many);
 
 function freshnessCell(r) {
-  const f = r.evaluation.criteria.find(c => c.criterion === 'freshness')?.detail;
+  const freshness = r.evaluation.criteria.find(c => c.criterion === 'freshness');
+  const f = freshness?.detail;
   if (!f) return '—';
+  if (freshness.result === 'review' && f.age_status === 'fresh') {
+    return `публикации ${f.age_days} дн. · ⚠️ ${labelOf(freshness.reason_code)}`;
+  }
   const age = AGE_LABELS_RU[f.age_status] + (f.age_days != null ? `, ${f.age_days} дн.` : '');
   return f.availability_status === 'active' || f.availability_status === 'unknown' ? age : `${age} · ⚠️ ${AVAILABILITY_LABELS_RU[f.availability_status]}`;
 }
@@ -95,7 +99,7 @@ function howToApply(r, letterNo) {
   if (letterNo) parts.push(`[письмо ↓${letterNo}](#${letterAnchor(letterNo)})`);
   if (r.seen_before) parts.push(cell('👁 уже встречалась'));
   if (r.evaluation.decision === 'needs_review') parts.push(cell(`⚠️ проверить: ${r.evaluation.review_reasons.map(c => reasonOf(r, c)).join('; ')}`));
-  if (r.evaluation.decision === 'needs_review' && r.evaluation.assessment_summary) parts.push(cell(r.evaluation.assessment_summary));
+  if (r.evaluation.assessment_summary) parts.push(cell(r.evaluation.assessment_summary));
   return parts.length ? parts.join(' · ') : 'маршрут отклика не определён';
 }
 
@@ -166,7 +170,7 @@ export function buildReportModel({ filtered, ledger, applyResults = [], profile,
 
 export function renderReport(m) {
   const { day, month, year } = dateParts(m.now, setting(m.profile, 'timezone'));
-  const manualTotal = m.manual.length + m.newPlatformResults.length;
+  const manualTotal = m.summary.pass;
   const hiddenCounts = m.blockedHidden.reduce((acc, r) => ({ ...acc, [r.hidden_reason]: (acc[r.hidden_reason] || 0) + 1 }), {});
 
   const sourceLine = s => `- ${link(s.name, s.url)} — ${STATUS_RU[s.status]}${s.found != null ? `, найдено ${s.found}` : ''}${s.reason ? ` (${cell(s.reason)})` : ''}`;

@@ -65,3 +65,17 @@ test('role and requirements each need body evidence, required skills need confir
   p.skills = ['Kafka'];
   assert.equal(evaluate(o, p, now, { ...a, input_hash: assessmentHash(o, p) }).decision, 'pass');
 });
+
+test('a skill phrase can cite its exact profile form without changing the body quote', () => {
+  const { o, p, a } = sample({ text: 'Опыт сбора требований и проектирования API', assessment: {},
+    profile: { skills: ['сбор требований', 'проектирование API', 'SQL'] } });
+  for (const [term, profile_term] of [['сбора требований', 'сбор требований'], ['проектирования API', 'проектирование API']]) {
+    a.evidence.push({ ...a.evidence[0], criterion: 'skill', classification: 'required', term, profile_term });
+  }
+  indexAssessments({ schema_version: 1, assessments: [a] }, [o]);
+  assert.equal(evaluate(o, p, now, a).decision, 'pass');
+  for (const bad of ['SQL', 'придуманный навык']) {
+    a.evidence.at(-1).profile_term = bad;
+    assert.equal(evaluate(o, p, now, a).decision, 'needs_review');
+  }
+});
