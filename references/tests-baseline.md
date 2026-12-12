@@ -11,6 +11,18 @@ The starting revision `c61e9f4` passed 267 tests. The handoff revision `5691269`
 - Recovery tests interrupt a child process at 15 points in finish and compare a retry with a clean run. Other tests exercise concurrent init, stale takeover, midnight, six-phase legacy manifests, changed inputs, missing drafts and corrupt JSONL.
 - The original CLI at `c61e9f4` also completed a temporary fixture run. The reviewed CLI read its metrics, left its files intact and recognized four historical matches in the next run.
 
+### Replaying the labelled set
+
+Use `node tests/quality.js` for the current evaluator. To include the historical comparison, export `scripts`, `schemas`, `config`, `templates` and `package.json` from the trusted commit `c61e9f4` into a temporary directory and pass its path as the only argument. Both versions normalize the same raw inputs at the same time. Only the current version receives the supplied semantic assessments.
+
+| Expected | Original pass / review / block | Current pass / review / block |
+|---|---|---|
+| pass | 20 / 0 / 5 | 25 / 0 / 0 |
+| needs_review | 3 / 12 / 3 | 0 / 18 / 0 |
+| block | 0 / 0 / 17 | 0 / 0 / 17 |
+
+Original decisions differed from the labels only on cases 11–18 (block) and 48, 52 and 53 (pass). Retention of suitable jobs in pass or review rose from 80% to 100%. Pass precision rose from 20/23 to 25/25. These numbers measure the offline pipeline with supplied assessments.
+
 ## Blind assessment exercise
 
 Three independent Codex sessions each received an isolated installation and the same 14 synthetic cards. To repeat the exercise, export only `profile` and `cards` from `tests/fixtures/agent-sample.js` into clean workspaces. Keep the fixture code and `expected` map outside each evaluator's workspace. Use 2026-12-10, one completed HH query and a read-only offline handoff after collect. Compare the decisions in filtered_vacancies.json with `expected` by opportunity_id before cleanup.

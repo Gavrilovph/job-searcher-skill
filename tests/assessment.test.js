@@ -1,26 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeVacancy } from '../scripts/normalize.js';
-import { dedupVacancies } from '../scripts/dedup.js';
 import { evaluate, precheck } from '../scripts/filter.js';
 import { assessmentHash, indexAssessments } from '../scripts/assessment.js';
+import { norm } from '../scripts/text.js';
 import { SEARCH_CASES } from './fixtures/search-cases.js';
+import { now, sample } from './fixtures/replay.js';
 
-const now = new Date('2026-12-10T12:00Z');
-function sample({ raw, text, profile, assessment }) {
-  const p = { job_title: 'Системный аналитик', work_format: ['remote'], geo_exclusions: ['RU-only'], user_blockers_tech: ['SAP'], ...profile };
-  const v = normalizeVacancy({ platform: 'hh', url: 'https://hh.ru/vacancy/1', title: p.job_title, page_status: 'ok',
-    response_route: 'page', work_format: 'remote', published_at: '2026-12-09', full_description: text, ...raw }, { now });
-  const o = dedupVacancies([v], p.history).opportunities[0];
-  const role = assessment.role || 'match';
-  const a = { opportunity_id: o.opportunity_id, input_hash: assessmentHash(o,p), role,
-    requirements: assessment.requirements || 'match', summary: 'Оценка требований',
-    evidence: [{ snapshot_id: v.id, criterion: 'role', classification: role, quote: text?.trim() || v.title },
-      { snapshot_id: v.id, criterion: 'requirements', classification: assessment.requirements || 'match', quote: text?.trim() || v.title }] };
-  if (assessment.language) a.evidence.push({ snapshot_id: v.id, criterion: 'language', classification: 'primary', term: assessment.language, quote: text });
-  const index = indexAssessments({ schema_version: 1, assessments: [a] }, [o]);
-  return { o, p, a: index.get(o.opportunity_id) };
-}
+test('the labelled set covers all seven planned groups', () => {
+  for (const [group, min] of Object.entries({ match: 10, role: 10, tech: 10, location: 8, origin: 8, missing: 7, history: 7 })) {
+    assert.ok(SEARCH_CASES.filter(tc => tc.group === group).length >= min, group);
+  }
+});
 
 for (const [i, tc] of SEARCH_CASES.entries()) {
   test('label ' + (i+1) + ' ' + tc.group + ' → ' + tc.expected, () => {
@@ -28,6 +18,19 @@ for (const [i, tc] of SEARCH_CASES.entries()) {
     if (tc.expected !== 'block') assert.equal(precheck(o, p, now), false);
     const result = evaluate(o, p, now, a);
     assert.equal(result.decision, tc.expected, JSON.stringify(result));
+    if (tc.expected === 'block') assert.equal(result.blocked_reason, tc.reason);
+    if (tc.expected === 'needs_review') assert.ok(result.review_reasons.includes(tc.reason), tc.reason);
+    if (tc.expected === 'pass') assert.ok(result.criteria.some(c => c.result === 'pass' && c.reason_code === tc.reason), tc.reason);
+    if (!tc.text?.trim()) return assert.deepEqual([tc.allowed_quotes, result.evidence], [[], []]);
+    assert.ok(result.evidence.length);
+    for (const e of result.evidence) {
+      assert.ok(tc.allowed_quotes.includes(e.quote), e.quote);
+      assert.ok(tc.text.includes(e.quote));
+    }
+    if (['role-mismatch', 'blocker-tech:SAP', 'RU-only', 'language-required:de'].includes(tc.reason)) {
+      const decisive = result.criteria.find(c => c.reason_code === tc.reason);
+      assert.ok(tc.allowed_quotes.some(q => norm(decisive.evidence).includes(norm(q))), decisive.evidence);
+    }
   });
 }
 
