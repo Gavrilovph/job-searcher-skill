@@ -64,6 +64,7 @@
     },
     "rank_min_completeness": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
     "history": { "type": "array", "items": { "type": "object" } },
-    "user_states": { "type": "object" }
+    "force_discovery": { "type": "boolean" },
+    "rank_feedback_points": { "type": ["number", "null"], "minimum": 0 }
   }
 }

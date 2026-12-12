@@ -23,7 +23,6 @@ Profile fields:
 
 ```yaml
 hh_contact_email: ""      # contact email for HH-User-Agent (user-provided)
-hh_client_id: ""          # optional, only if the user registered an app on dev.hh.ru
 ```
 
 ## OAuth (not used in Stage 1)

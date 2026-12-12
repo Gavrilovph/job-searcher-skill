@@ -90,11 +90,11 @@ Let's set up your search profile. Answer everything at once — I'll remember it
 After the user responds:
 - PDF → read contents, extract key skills, stack, experience
 - Profile link → open in browser, read, extract data
-- Save everything to the profile (see «Where the profile lives» in the main file), including:
+- Save confirmed settings to the workspace profile using `references/profile-template.md`. Include the following fields.
   - `job_title: [value]` — the user's own name for their profession
   - `keywords: [list]`
   - `role_aliases` for alternative titles and `skills` for confirmed skills
-  - `threads_queries` and `threads_accounts` for desired searches and accounts — search keywords
+  - `threads_queries` and `threads_accounts` for desired searches and accounts
   - `geo_preference: [value]` — where they work from
   - `geo_exclusions: [list]` — geographic restrictions to exclude; use the token `RU-only` for «remote only inside Russia» (the filter recognises exactly this token)
   - `geo_inclusions: [list or "any"]` — geographic restrictions to include
@@ -104,7 +104,7 @@ After the user responds:
   - `show_no_salary: [yes/no]`
   - `experience_years: [N]`
   - `experience_level: [junior/mid/senior/lead]`
-  - `user_blockers_tech: [list]` — answer 8a (matched only in the requirements/duties blocks)
+  - `user_blockers_tech: [list]` — answer 8a (mandatory technologies and duties)
   - `user_blockers_global: [list]` — answer 8b (matched in the full text)
   - `role_exclusions: [list]` — answer 8c (matched in the title)
   - `resume_url: [URL]` — link from question 11

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { assertValid } from './validate.js';
 import { safeUrl, verifiedContact } from './normalize.js';
-import { setting, STATUS_RU } from './config.js';
+import { setting, STATUS_RU, PLATFORMS } from './config.js';
 import { AGE_LABELS_RU, AVAILABILITY_LABELS_RU } from './freshness.js';
 import { stripTracking } from './dedup.js';
 
@@ -72,8 +72,8 @@ const linkOf = r => {
     : r.source_kind === 'threads' ? r.post_url || r.url : r.url || r.post_url || r.tg_message_link;
   return url ? stripTracking(url) : null;
 };
-const PLATFORM_NAMES = { hh: 'hh.ru', threads: 'Threads', telegram: 'Telegram', linkedin: 'LinkedIn', habr: 'Хабр Карьера', getmatch: 'GetMatch', geekjob: 'GeekJob', hirify: 'Hirify' };
-const platformOf = r => (r.source_kind === 'telegram' && r.source_channel ? `Telegram @${r.source_channel}` : PLATFORM_NAMES[r.source_id] || r.platform);
+const PLATFORM_NAMES = new Map(PLATFORMS.map(p => [p.source_id, p.name]));
+const platformOf = r => (r.source_kind === 'telegram' && r.source_channel ? `Telegram @${r.source_channel}` : PLATFORM_NAMES.get(r.source_id) || r.platform);
 const plural = (n, one, few, many) => (n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? few : many);
 
 function freshnessCell(r) {

@@ -463,3 +463,24 @@ test('enrichment timing includes time between batches, verification metrics coun
   assert.deepEqual([m.phase_seconds.collect, m.phase_seconds.enrich], [120, 120]);
   assert.equal(m.unassessed, 2);
 });
+
+test('no scheduled searches need no parts directory, positive ledger counts cannot silently disappear', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'jss-empty-'));
+  const { run_dir: dir } = createRun(dataDir, { now: NOW });
+  const run = command => runPipeline(command, dir, { now: NOW });
+  writeFileSync(join(dir, FILES.profile), JSON.stringify({
+    schema_version: 1, platform_exclusions: ['threads'], last_full_discovery_date: '2026-12-09',
+  }));
+  run('plan');
+  assert.throws(() => run('collect'), /no collection parts/);
+  writeFileSync(join(dir, FILES.ledger), JSON.stringify({ schema_version: 1,
+    sources: [{ source_id: 'hh', name: 'hh', status: 'checked', found: 1, pages: 1 }],
+  }));
+  assert.throws(() => run('collect'), /empty collection/);
+  writeFileSync(join(dir, FILES.ledger), '{"schema_version":1,"sources":[]}');
+  for (const step of ['collect', 'enrich', 'normalize', 'dedup', 'evaluate', 'report']) run(step);
+  const { status, metrics } = run('finish').finish;
+  assert.equal(status, 'completed');
+  assert.deepEqual([metrics.raw, metrics.planned_tasks, metrics.checked_tasks, metrics.sent], [0, 0, 0, 0]);
+  assert.equal(readJsonl(join(dataDir, STORE.vacancies)).records.length, 0);
+});

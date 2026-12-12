@@ -45,7 +45,7 @@ Two independent results:
 
 - `stale` → block `freshness-stale`; `closed` → block `freshness-closed`.
 - A closed origin of a mirror (`origin.closed_signal: true`) or a closure phrase in a snapshot description (`closedMarker()` in `scripts/text.js`) → block `freshness-closed`. `enrich-apply` also sets `closed` when the fetched page text contains a closure phrase (a short original body is valid when it contains the vacancy).
-- A mirror (aggregator card or repost) without an open origin → `needs_review` (`origin-not-found` / `origin-unchecked` / `origin-unavailable`); the card's own availability does not count (`references/filters.md` «Mirrors»).
+- A mirror (aggregator card or repost) without an open origin → `needs_review` (`origin-not-found` / `origin-unchecked` / `origin-unavailable`); the card's own availability does not count (see `modes/daily-search.md` under Enrichment).
 - A fresh cached check supplies its actual verdict. An unchecked page cannot pass without verified availability. A reachable card cannot replace the original.
 - `unknown`, `invalid`, `unavailable` → `needs_review` with the reason; never silently dropped, never shown as fresh.
 

@@ -1,6 +1,6 @@
 {
   "$id": "sources-ledger",
-  "description": "runs/<run_id>/sources_ledger.json, written by Agent 1 (search). One entry per source attempted or scheduled in this run.",
+  "description": "runs/<run_id>/sources_ledger.json, written during search. One entry per source attempted or scheduled in this run.",
   "type": "object",
   "required": ["schema_version", "sources"],
   "properties": {

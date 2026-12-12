@@ -93,7 +93,9 @@ export function stepCollect(dir) {
   const partsDir = join(dir, FILES.parts);
   const schema = loadSchema('raw-vacancy');
   const files = {}, raw = [];
-  for (const name of readdirSync(partsDir).filter(n => n.endsWith('.json')).sort()) {
+  const names = existsSync(partsDir) ? readdirSync(partsDir).filter(n => n.endsWith('.json')).sort() : [];
+  if (!names.length && !existsSync(join(dir, FILES.ledger))) throw new Error('no collection parts or source ledger');
+  for (const name of names) {
     const data = readPart(join(partsDir, name));
     const records = Array.isArray(data) ? data : data.items;
     if (!Array.isArray(records)) throw new Error(name + ': expected a vacancy array');
@@ -101,6 +103,10 @@ export function stepCollect(dir) {
     if (errors.length) throw new Error(`${FILES.parts}/${name}: ${errors.slice(0, 5).map(e => `${e.path} ${e.message}`).join('; ')}`);
     files[name.replace(/\.json$/, '')] = records.length;
     raw.push(...records);
+  }
+  if (!raw.length && existsSync(join(dir, FILES.ledger))) {
+    const missing = coverage(dir).sources.find(s => s.source_id !== 'discovery' && s.found > 0);
+    if (missing) throw new Error('empty collection despite reported vacancies for ' + missing.source_id);
   }
   writeJson(dir, FILES.raw, raw);
   return { files, total: raw.length };

@@ -1,6 +1,6 @@
 # Daily search and recovery
 
-Keep the safety rules from SKILL.md active. One agent can perform the phases sequentially. For large collections use separate Cursor tasks for search, assessment or letters with minimal inputs. Never delegate a decision to discard an unprocessed record. Use the workspace root for commands.
+Keep the safety rules from SKILL.md active. One agent can perform the phases sequentially. For large collections you may use separate Cursor tasks for search, assessment or letters with minimal inputs. Never delegate a decision to discard an unprocessed record. Use the workspace root for commands.
 
 ```sh
 P=~/.cursor/skills/job-searcher/scripts/pipeline.js
@@ -11,7 +11,7 @@ node "$P" status "$D"
 ## Start or resume
 
 - Check availability of Cursor browser tools. Without them, continue on accessible public sites and record missing access honestly.
-- If a run is unfinished, use its `run_dir` as `R`. Resume at `next_phase`. Inspect `problems` and regenerate invalid files from the first affected phase. A changed profile requires a new plan and source sweep. A completed run has no next phase. Confirm a second search on the same local date unless the user already requested one.
+- If a run is unfinished, use its `run_dir` as `R`. Resume at `next_phase`. Inspect `problems` and regenerate invalid files from the first affected phase. A changed profile requires a new plan and source sweep. For a fresh init with next_phase plan, prepare the snapshot as described below. A completed run has no next phase. Confirm a second search on the same local date unless the user already requested one.
 - For a new run read the workspace profile. If incomplete use `modes/profiling.md`. If its salary floor is absent, ask once for a run-specific threshold, accepting no threshold. Refresh changed resume information before taking the snapshot. After a gap over 14 days recheck availability and request discovery via `force_discovery: true` in the snapshot.
 - Run `node "$P" init "$D" --tz=<profile IANA timezone or UTC>`. Assign the returned run directory to `R`. Convert the user's settings to `$R/profile.snapshot.json` using `schemas/profile.schema.json`. Keep credentials, resume text and browser state out of the snapshot. Retain the resume hash and confirmed skills.
 - Keep the user's FX override. Otherwise, when comparing currencies, use WebFetch on `https://www.cbr-xml-daily.ru/daily_json.js` and set snapshot-only `fx_rates` with date, source, RUB base and each currency's Value divided by Nominal. On failure leave rates empty.

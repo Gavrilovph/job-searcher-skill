@@ -3,7 +3,7 @@
 Fields the skill reads from the user's personal profile. Working copy: `job-searcher-data/profile.md` in the workspace (see `SKILL.md`). Empty or missing fields mean «no filter». Each run the orchestrator converts it into `runs/<run_id>/profile.snapshot.json` with `schema_version: 1` (contract: `schemas/profile.schema.json`); the CLI reads only the snapshot. Scan state per source is not kept here — it lives in `job-searcher-data/sources.json` (written by `pipeline.js finish`).
 
 ```yaml
-language:                          # chosen in onboarding; messages and reports (letters use the vacancy language)
+language:                          # chosen in onboarding; chat and summary language (report headings are Russian)
 name:                              # shown in the report date line; never guessed
 timezone:                          # IANA, e.g. Asia/Yerevan; default UTC (config/defaults.json)
 security_checked: false
@@ -59,7 +59,7 @@ rank_weights:                      # optional {role, mandatory_skills, experienc
 rank_min_completeness:             # optional, default 0.6
 
 ## Resume
-resume_url:                        # link; inserted into letter / message drafts (never sent by the skill)
+resume_url:                        # link; available for a short message draft (never sent by the skill)
 resume_hash:
 
 ## Platforms and channels
@@ -71,7 +71,6 @@ telegram_channels: []              # name, link, specialization, last relevant v
 ## Run state
 last_run_date:
 last_full_discovery_date:
-run_journal_url: job-searcher-data/run-journal.md
 applied_ids: []
 manual_reviewed: []                # vacancies the user already handled by hand; never listed for manual review again
 ```

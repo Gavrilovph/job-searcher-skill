@@ -35,7 +35,7 @@ HH browser state may use vacancyId, company.name or visibleName, compensation, c
 
 ## Enrichment
 
-For each queued URL read the complete vacancy and determine the response route from visible data or a safe link target. Do not click Apply or follow a target that could submit a response. Record `response_route` as page, contact or unknown. A contact needs a checked value and provenance. An HTTP success alone does not establish that the job is open. Preserve short genuine bodies. Exclude menus, recommendations and site boilerplate.
+For each queued URL read the complete vacancy and determine the response route from visible data or a safe link target. Do not click Apply or follow a target that could submit a response. Record `response_route` as page, contact or unknown. A verified contacts entry needs type, value and the HTTPS source_url where you observed it. An HTTP success alone does not establish that the job is open. Preserve short genuine bodies. Exclude menus, recommendations and site boilerplate.
 
 A batch file maps each exact queued URL to an object with `page_status` (ok, not_found or error), `closed`, `text`, `response_route`, optional `contacts`, `is_aggregator` and `origin`. Retain path case and meaningful query parameters. If access fails use the observed failure status, an empty body and the ledger reason.
 
