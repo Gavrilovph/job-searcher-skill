@@ -26,7 +26,7 @@ export function normUrl(u) {
     const params = [...p.searchParams.entries()].filter(([k]) => !TRACKING_PARAMS.test(k)).sort(([a], [b]) => a.localeCompare(b));
     const query = params.length ? '?' + new URLSearchParams(params).toString() : '';
     const path = p.pathname.replace(/\/+$/, '');
-    return p.hostname.toLowerCase().replace(/^www\./, '') + path + query + (p.hash && p.hash !== '#' ? p.hash : '');
+    return p.host.toLowerCase().replace(/^www\./, '') + path + query + (p.hash && p.hash !== '#' ? p.hash : '');
   } catch { return String(u).trim(); }
 }
 
@@ -41,7 +41,7 @@ export const trigramSim = (a, b) => {
 
 // ---------- identity ----------
 
-const HH_VACANCY_URL = /(?:^|\.)(?:hh\.(?:ru|kz|uz|ge|am)|rabota\.by|hh1\.az)\/vacancy\/(\d+)/;
+const HH_VACANCY_URL = /^(?:[a-z0-9-]+\.)*(?:hh\.(?:ru|kz|uz|ge|am)|rabota\.by|hh1\.az)\/vacancy\/(\d+)/;
 
 // Keys that prove "same vacancy". Shared attributes (company, title, date) never produce a key.
 export function identityKeys(v) {
@@ -50,7 +50,12 @@ export function identityKeys(v) {
   const hh = HH_VACANCY_URL.exec(nu);
   if (hh) keys.push(`src:hh:${hh[1]}`);
   else if (nu && v.canonical_url_verified) keys.push(`url:${nu}`);
-  if (v.ats_requisition_id && v.company) keys.push(`ats:${normCompany(v.company)}:${String(v.ats_requisition_id).trim().toLowerCase()}`);
+  if (v.origin?.url && v.origin.page_status === 'ok') {
+    const original = normUrl(v.origin.url);
+    const match = HH_VACANCY_URL.exec(original);
+    keys.push(match ? 'src:hh:' + match[1] : 'url:' + original);
+  }
+  if (v.ats_requisition_id && normCompany(v.company)) keys.push(`ats:${normCompany(v.company)}:${String(v.ats_requisition_id).trim().toLowerCase()}`);
   return [...new Set(keys)];
 }
 
@@ -122,7 +127,7 @@ export function isRepost(a, b) {
 // ---------- representative choice (order-independent) ----------
 
 const KIND_RANK = { platform: 0, telegram: 1, threads: 1 };
-const repRank = v => [v.is_repost ? 1 : 0, KIND_RANK[v.source_kind] ?? 2, -(v.description || '').length, v.id];
+const repRank = v => [v.is_repost || v.is_aggregator || v.origin ? 1 : 0, KIND_RANK[v.source_kind] ?? 2, -(v.description || '').length, v.id];
 const cmpRank = (a, b) => { const ra = repRank(a), rb = repRank(b); for (let i = 0; i < ra.length; i++) if (ra[i] !== rb[i]) return ra[i] < rb[i] ? -1 : 1; return 0; };
 
 const CONFLICT_FIELDS = ['title', 'company', 'location', 'work_format', 'published_at'];
@@ -178,10 +183,21 @@ class UnionFind {
   union(a, b) { const ra = this.find(a), rb = this.find(b); if (ra !== rb) this.parent.set(ra < rb ? rb : ra, ra < rb ? ra : rb); }
 }
 
+function groupBy(items, key) {
+  const groups = new Map();
+  for (const item of items) {
+    const k = key(item);
+    if (!k) continue;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(item);
+  }
+  return groups;
+}
+
 // vacancies: normalized vacancies (scripts/normalize.js). history: raw history entries (see historyFromProfile).
 // links: user feedback { same: [[keyA, keyB]], different: [[keyA, keyB]] } — confirmed merge / merge prohibition.
 // Returns one opportunity per proven identity. No record is ever dropped: every input is in some opportunity's snapshots.
-export function dedupVacancies(vacancies, history = [], links = { same: [], different: [] }) {
+export function dedupVacancies(vacancies, history = [], links = { same: [], different: [] }, { exactOnly = false } = {}) {
   // The same record fetched twice (pagination overlap) collapses; differing copies stay as extra snapshots.
   const copies = new Map();
   for (const v of vacancies) {
@@ -196,7 +212,13 @@ export function dedupVacancies(vacancies, history = [], links = { same: [], diff
   });
 
   const uf = new UnionFind();
-  const keysOf = new Map(records.map(r => [r.id, identityKeys(r)]));
+  const origins = new Set(vacancies.filter(v => v.origin?.page_status === 'ok' && v.origin.url).map(v => normUrl(v.origin.url)));
+  const keysOf = new Map(records.map(r => {
+    const keys = new Set([r, ...(extraSnapshots.get(r.id) || [])].flatMap(identityKeys));
+    const url = normUrl(r.url);
+    if (origins.has(url) && !HH_VACANCY_URL.test(url)) keys.add('url:' + url);
+    return [r.id, [...keys]];
+  }));
   // Platform vacancy ids per group: two different ids of one platform are two vacancies.
   // Telegram / Threads post ids are excluded: several posts may repost one vacancy.
   const platformIds = keys => new Set(srcKeys(keys).filter(k => !['telegram', 'threads'].includes(sourceOfKey(k))));
@@ -224,13 +246,6 @@ export function dedupVacancies(vacancies, history = [], links = { same: [], diff
     const ids = owners.get(k);
     for (let i = 1; i < ids.length; i++) join(ids[0], ids[i], k);
   }
-  const textLinked = new Set();
-  const posts = records.filter(r => POST_KINDS.has(r.source_kind));
-  for (let i = 0; i < posts.length; i++) for (let j = i + 1; j < posts.length; j++) {
-    const a = posts[i], b = posts[j];
-    if (uf.find(a.id) === uf.find(b.id) || !isRepost(a, b)) continue;
-    if (join(a.id, b.id, `repost:${a.id}|${b.id}`)) { textLinked.add(a.id); textLinked.add(b.id); }
-  }
   const userLinked = new Set();
   for (const [x, y] of links.same) {
     const a = owners.get(x)?.[0], b = owners.get(y)?.[0];
@@ -241,14 +256,19 @@ export function dedupVacancies(vacancies, history = [], links = { same: [], diff
   for (const r of records) { const root = uf.find(r.id); if (!groups.has(root)) groups.set(root, []); groups.get(root).push(r); }
 
   const hist = history.map(normalizeHistoryEntry);
+  const byKey = new Map();
+  for (const h of hist) for (const k of h.keys) {
+    if (!byKey.has(k)) byKey.set(k, []);
+    byKey.get(k).push(h);
+  }
   const opportunities = [...groups.values()].map(members => {
     const sorted = [...members].sort(cmpRank);
     const rep = sorted[0];
     const keys = [...new Set(members.flatMap(m => keysOf.get(m.id)))].sort();
     const snapshots = sorted.flatMap(m => [m, ...(extraSnapshots.get(m.id) || [])]);
-    const pubs = members.map(m => m.published_at).filter(Boolean).sort();
-    const reposts = members.map(m => m.source_posted_at).filter(Boolean).sort();
-    const matched = hist.filter(h => h.keys.some(k => keys.includes(k)));
+    const pubs = snapshots.map(m => m.published_at).filter(Boolean).sort();
+    const reposts = snapshots.map(m => m.source_posted_at).filter(Boolean).sort();
+    const matched = [...new Set(keys.flatMap(k => byKey.get(k) || []))];
     const user_state = matched.reduce((s, h) => ((STATE_RANK[h.state] || 0) > (STATE_RANK[s] || 0) ? h.state : s), null);
     return {
       ...rep,
@@ -259,8 +279,8 @@ export function dedupVacancies(vacancies, history = [], links = { same: [], diff
       snapshots,
       published_at_earliest: pubs[0] || null,
       source_posted_at_latest: reposts.at(-1) || null,
-      conflicts: conflictsOf(members),
-      dedup_confidence: members.length > 1 ? (members.some(m => userLinked.has(m.id)) ? 'user_confirmed' : members.some(m => textLinked.has(m.id)) ? 'text_match' : 'confirmed') : null,
+      conflicts: conflictsOf(snapshots),
+      dedup_confidence: members.length > 1 ? (members.some(m => userLinked.has(m.id)) ? 'user_confirmed' : 'confirmed') : null,
       possible_duplicates: [],
       seen_before: matched.length > 0,
       seen_before_keys: matched.flatMap(h => h.keys.filter(k => keys.includes(k))),
@@ -269,26 +289,50 @@ export function dedupVacancies(vacancies, history = [], links = { same: [], diff
     };
   }).sort((a, b) => (a.opportunity_id < b.opportunity_id ? -1 : 1));
 
-  // Possible duplicates between opportunities: flagged on both, never merged.
+  // A 'different' verdict can split two groups that share a derived identity.
+  const ids = groupBy(opportunities, o => o.opportunity_id);
+  for (const set of ids.values()) if (set.length > 1) {
+    for (const o of set) o.opportunity_id = 'src:' + o.source_id + ':' + o.source_vacancy_id;
+  }
   let possiblePairs = 0, userSeparated = 0;
-  for (let i = 0; i < opportunities.length; i++) {
-    for (let j = i + 1; j < opportunities.length; j++) {
-      const a = opportunities[i], b = opportunities[j];
-      if (separated(new Set(a.identity_keys), new Set(b.identity_keys))) { userSeparated++; continue; }
-      const s = similarity(a, b);
-      if (s.score >= 50 && s.contradictions.length === 0) {
-        possiblePairs++;
-        a.possible_duplicates.push({ opportunity_id: b.opportunity_id, signals: s.signals });
-        b.possible_duplicates.push({ opportunity_id: a.opportunity_id, signals: s.signals });
+  if (!exactOnly) {
+    const groupedHistory = groupBy(hist, h => normCompany(h.company));
+    const companyGroups = groupBy(opportunities, o => normCompany(o.company));
+    const posts = opportunities.filter(o => POST_KINDS.has(o.source_kind) && o.published_at);
+    const postGroups = groupBy(posts, o => normText(o.title));
+    const flagged = new Set();
+    const compare = (a, b, repost) => {
+      const key = JSON.stringify([a.opportunity_id, b.opportunity_id].sort());
+      if (flagged.has(key)) return;
+      if (links.different.length && separated(new Set(a.identity_keys), new Set(b.identity_keys))) {
+        flagged.add(key); userSeparated++; return;
+      }
+      const s = repost ? null : similarity(a, b);
+      if (repost ? !isRepost(a, b) : s.score < 50 || s.contradictions.length) return;
+      flagged.add(key);
+      possiblePairs++;
+      const signals = repost ? ['similar-post-text'] : s.signals;
+      a.possible_duplicates.push({ opportunity_id: b.opportunity_id, signals });
+      b.possible_duplicates.push({ opportunity_id: a.opportunity_id, signals });
+    };
+    for (const group of companyGroups.values()) {
+      for (let i = 0; i < group.length; i++) {
+        const a = group[i];
+        for (let j = i + 1; j < group.length; j++) compare(a, group[j], false);
+        if (a.seen_before) continue;
+        for (const h of groupedHistory.get(normCompany(a.company)) || []) {
+          if (!h.title) continue;
+          const s = similarity(a, h);
+          if (s.score >= 50 && !s.contradictions.length) a.history_possible_matches.push({ keys: h.keys, state: h.state, signals: s.signals });
+        }
       }
     }
-  }
-  for (const o of opportunities) {
-    if (o.seen_before) continue;
-    for (const h of hist) {
-      if (!h.company || !h.title) continue;
-      const s = similarity(o, { ...h, location: null, published_at: null, salary: null, description: null, source_vacancy_id: h.source_vacancy_id });
-      if (s.score >= 50 && s.contradictions.length === 0) o.history_possible_matches.push({ keys: h.keys, state: h.state, signals: s.signals });
+    for (const group of postGroups.values()) {
+      group.sort((a, b) => a.published_at.localeCompare(b.published_at));
+      for (let i = 0; i < group.length; i++) for (let j = i + 1; j < group.length; j++) {
+        if (Date.parse(group[j].published_at) - Date.parse(group[i].published_at) > REPOST_MAX_DAYS * 864e5) break;
+        compare(group[i], group[j], true);
+      }
     }
   }
 

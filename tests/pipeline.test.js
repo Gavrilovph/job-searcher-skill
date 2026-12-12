@@ -210,3 +210,14 @@ test('enrich-apply preserves case of post IDs and short original texts', () => {
   const [a,b,c] = read(dir, FILES.raw);
   assert.deepEqual([a.full_description, b.full_description, c.full_description], ['Ищем аналитика', 'Join our team', undefined]);
 });
+
+test('queue reads raw data, skips exact history, keeps unfamiliar titles, no repeat after failed lookup', () => {
+  const dir = freshRun(), file = join(dir, 'result.json');
+  const url = 'https://hh.ru/vacancy/9';
+  const raw = n => ({ platform: 'hh', title: 'Data Specialist', url: 'https://hh.ru/vacancy/' + n });
+  writeFileSync(join(dir, FILES.raw), JSON.stringify([raw(9), raw(9), raw(1005)]));
+  assert.equal(runPipeline('enrich', dir, { now: NOW }).enrich.total, 1);
+  writeFileSync(file, JSON.stringify({ [url]: { page_status: 'error' } }));
+  runPipeline('enrich-apply', dir, { now: NOW, input: file });
+  assert.equal(runPipeline('enrich', dir, { now: NOW }).enrich.total, 0);
+});

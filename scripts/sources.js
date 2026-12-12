@@ -176,7 +176,7 @@ export function applyLedger(sources, ledger, plan, profile, now) {
 export function recordLinks(sources, vacancies) {
   const next = structuredClone(sources);
   for (const v of vacancies) {
-    const url = v.url || v.post_url || v.tg_message_link;
+    const url = pageUrl(v) && 'https://' + normUrl(pageUrl(v));
     if (!url || !v.verified_at || v.availability.page_status === 'unchecked') continue;
     const status = v.availability.closed_signal ? 'closed' : v.availability.page_status;
     const prev = next.links[url];
@@ -186,26 +186,51 @@ export function recordLinks(sources, vacancies) {
 }
 
 export function cachedLink(sources, url, profile, now) {
-  const l = url && sources.links[url];
-  return l && now - new Date(l.checked_at) < setting(profile, 'link_check_ttl_hours') * 3600e3 ? l : null;
+  const l = url && (sources.links['https://' + normUrl(url)] || sources.links[url]);
+  return l && now >= new Date(l.checked_at) && now - new Date(l.checked_at) < setting(profile, 'link_check_ttl_hours') * 3600e3 ? l : null;
+}
+
+// A cache hit carries its verdict. It never supplies missing text or an origin.
+export function useCachedLinks(vacancies, sources, profile, now) {
+  for (const v of vacancies) {
+    if (v.availability.page_status !== 'unchecked' || v.availability.closed_signal) continue;
+    const hit = cachedLink(sources, pageUrl(v), profile, now);
+    if (!hit) continue;
+    if (hit.status === 'closed') v.availability.closed_signal = true;
+    else v.availability.page_status = hit.status;
+    v.verified_at = hit.checked_at;
+  }
+  return vacancies;
 }
 
 // Round-robin enrichment queue: batches of `batch_size` per source, one batch per source per round,
 // so one big source cannot starve the others. Only non-blocked opportunities need work.
 export function enrichmentQueue(filtered, sources, profile, now) {
   const size = setting(profile, 'batch_size');
-  const groups = new Map();
+  const groups = new Map(), queued = new Map();
   for (const r of filtered.results) {
     if (r.evaluation.decision === 'block') continue;
-    const url = r.url || r.post_url || r.tg_message_link;
-    const needsDescription = r.snapshots.every(s => s.description == null);
+    const url = pageUrl(r);
+    if (!url || r.enrichment_attempted) continue;
+    const needsDescription = !docsOf(r, profile).some(d => d.description?.trim());
     const cached = cachedLink(sources, url, profile, now);
     const needsLinkCheck = r.availability.page_status === 'unchecked' && !cached;
     const gap = originGap(r, profile);
     const needsOrigin = gap === 'origin-unchecked' || (gap === 'origin-not-found' && r.snapshots.every(s => !s.origin));
-    if (!needsOrigin && !needsDescription && !needsLinkCheck) continue;
-    const needs = needsOrigin ? 'origin' : needsDescription ? 'description' : 'link_check';
+    if (cached?.status === 'closed' && r.availability.page_status === 'unchecked') continue;
+    if (gap === 'origin-not-found' && r.snapshots.some(s => s.origin && !s.origin.url)) continue;
+    const needsRoute = Object.hasOwn(r, 'response_route') && (!r.response_route || r.response_route === 'unknown') && !r.contacts?.length;
+    if (!needsOrigin && !needsDescription && !needsLinkCheck && !needsRoute) continue;
+    const needs = needsOrigin ? 'origin' : needsDescription ? 'description' : needsLinkCheck ? 'link_check' : 'route';
+    const key = normUrl(url);
+    if (queued.has(key)) {
+      const prev = queued.get(key);
+      const priority = ['origin', 'description', 'link_check', 'route'];
+      if (priority.indexOf(needs) < priority.indexOf(prev.needs)) prev.needs = needs;
+      continue;
+    }
     const item = { opportunity_id: r.opportunity_id, url, needs, decision: r.evaluation.decision, cached_link: cached };
+    queued.set(key, item);
     if (!groups.has(r.source_id)) groups.set(r.source_id, []);
     groups.get(r.source_id).push(item);
   }

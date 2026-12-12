@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { scanWindow, scanPlan, plannedSources, applyLedger, reconcileLedger, recordLinks, cachedLink, enrichmentQueue, searchFingerprint, emptySources } from '../scripts/sources.js';
+import { scanWindow, scanPlan, plannedSources, applyLedger, reconcileLedger, recordLinks, useCachedLinks, cachedLink, enrichmentQueue, searchFingerprint, emptySources } from '../scripts/sources.js';
 import { normalizeProfile } from '../scripts/profile.js';
 
 const NOW = new Date('2026-12-10T12:00:00Z');
@@ -109,12 +109,13 @@ test('enrichment queue: mirrors without a resolved origin need origin first, a f
   });
   const results = [
     r('new', {}),
+    r('template', { origin: { url: 'https://career.habr.com/vacancies/3', page_status: 'ok' } }),
     r('unchecked', { origin: { url: 'https://career.habr.com/vacancies/1', page_status: 'unchecked' } }),
     r('tried', { origin: { url: null, chain: ['https://t.me/habr_career/1'], page_status: 'unchecked' } }),
-    r('resolved', { origin: { url: 'https://career.habr.com/vacancies/2', page_status: 'ok' } }),
+    r('resolved', { description_from_origin: true, origin: { url: 'https://career.habr.com/vacancies/2', page_status: 'ok' } }),
   ];
   const q = enrichmentQueue({ results }, emptySources(), profile, NOW);
-  assert.deepEqual(q.rounds[0].batches[0].items.map(i => `${i.opportunity_id}:${i.needs}`), ['new:origin', 'unchecked:origin']);
+  assert.deepEqual(q.rounds[0].batches[0].items.map(i => `${i.opportunity_id}:${i.needs}`), ['new:origin', 'template:description', 'unchecked:origin']);
 });
 
 test('missing channels make coverage partial and retain previous window', () => {
@@ -141,4 +142,13 @@ test('discovery cadence, independent cursors and scan depths', () => {
   assert.equal(scanPlan(p, sources, NOW)[0].queries[0].cursor, 'next');
   assert.equal(scanPlan({ ...p, keywords: ['changed'] }, sources, NOW)[0].queries[0].cursor, null);
   assert.equal(scanWindow(entry({ last_full_rescan_at: day(10) }), p, NOW, 'threads').since, day(8));
+});
+
+test('closed verification in cache supplies its verdict and cannot replace a new check', () => {
+  const v = vac({ availability: { page_status: 'unchecked' } });
+  const sources = { links: { [v.url]: { status: 'closed', checked_at: day(0.5) } } };
+  const fresh = vac({});
+  useCachedLinks([v, fresh], sources, P, NOW);
+  assert.equal(v.availability.closed_signal, true);
+  assert.equal(fresh.availability.closed_signal, null);
 });

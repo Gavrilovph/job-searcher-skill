@@ -536,3 +536,14 @@ export function evaluate(o, p, now = new Date(), vetoes = []) {
     evaluated_at: now.toISOString(),
   };
 }
+
+// List-level facts only. Unknown titles, languages, skills and missing salaries
+// cannot eliminate a candidate before reading the page.
+export function precheck(o, p, now) {
+  if (['applied', 'dismissed'].includes(o.user_state)) return true;
+  if (freshness(o, p, now).result === 'block') return true;
+  if (o.snapshots.some(s => (p.role_exclusions || []).some(t => termRegex(t).test(s.title)))) return true;
+  if (o.snapshots.some(s => s.company && (p.employer_exclusions || []).some(e => normCompany(e) === normCompany(s.company)))) return true;
+  if (p.work_format?.length && o.snapshots.every(s => s.work_format !== 'unknown' && !p.work_format.includes(s.work_format))) return true;
+  return o.snapshots.every(s => s.salary && checkSalary(s.salary, p).result === 'block');
+}

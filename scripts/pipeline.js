@@ -10,12 +10,12 @@ import { loadPermissions, isAllowed, EXTERNAL_ACTIONS } from './permissions.js';
 import { normalizeProfile } from './profile.js';
 import { normalizeBatch, pageUrl, safeUrl } from './normalize.js';
 import { normUrl, dedupVacancies, historyFromProfile } from './dedup.js';
-import { evaluate } from './filter.js';
+import { evaluate, precheck } from './filter.js';
 import { assertValid, validate, loadSchema } from './validate.js';
 import { generateReport } from './report.js';
 import { atomicWrite, readJson as readJsonPath, writeJson as writeJsonPath, appendJsonl, readJsonl, replaceRunRecords, sha256 } from './storage.js';
 import { createRun, recover, hasState, loadState, updateState, startPhase, reopenFinish, finishPhase, failPhase, completeRun, dataDirOf } from './state.js';
-import { loadSources, saveSources, scanPlan, reconcileLedger, applyLedger, recordLinks, enrichmentQueue } from './sources.js';
+import { loadSources, saveSources, scanPlan, reconcileLedger, applyLedger, recordLinks, useCachedLinks, enrichmentQueue } from './sources.js';
 import { runMetrics, aggregateMetrics, journalEntry } from './metrics.js';
 import { setting } from './config.js';
 import { loadFeedback, addFeedback, activeFeedback, feedbackEffects } from './feedback.js';
@@ -125,7 +125,9 @@ export function stepEnrichApply(dir, { now, input }) {
     const key = pageUrl(r) && urlKey(pageUrl(r));
     const e = key && byUrl.get(key);
     if (!e) continue;
+    if (!['ok', 'error', 'not_found'].includes(e.page_status)) throw new Error('missing or invalid page_status');
     r.page_status = e.page_status;
+    r.enrichment_attempted = true;
     r.verified_at = now.toISOString();
     if (!e.origin && e.text?.trim() && e.page_status === 'ok' && !closedOf(e)) r.full_description = e.text.trim();
     if (e.response_route) r.response_route = e.response_route;
@@ -147,17 +149,43 @@ export function stepEnrichApply(dir, { now, input }) {
   return { input: byUrl.size, updated, unmatched: [...byUrl.keys()].filter(k => !matched.has(k)) };
 }
 
-export function stepNormalize(dir, { now, policy }) {
-  const { vacancies, rejected } = normalizeBatch(readJson(dir, FILES.raw), { now });
+function normalizeRun(dir, profile, now, sources = loadSources(dataDirOf(dir))) {
+  const raw = readJson(dir, FILES.raw);
+  if (!Array.isArray(raw)) throw new Error('raw_vacancies must be an array');
+  const batch = normalizeBatch(raw, { now });
+  useCachedLinks(batch.vacancies, sources, profile, now);
+  return batch;
+}
+
+export function stepNormalize(dir, { now, profile, policy }) {
+  const { vacancies, rejected } = normalizeRun(dir, profile, now);
   writeJson(dir, FILES.normalized, { schema_version: 1, generated_at: now.toISOString(), policy, vacancies, rejected });
   return { input: vacancies.length + rejected.length, normalized: vacancies.length, rejected: rejected.length };
+}
+
+function groupRun(dir, profile, vacancies, exactOnly = false) {
+  const dataDir = dataDirOf(dir);
+  const fb = feedbackEffects(loadFeedback(dataDir));
+  const history = [...historyFromProfile(profile), ...fb.history];
+  // Only previous visible decisions count as seen. Seen never means dismissed.
+  if (!exactOnly && hasState(dir)) {
+    const { records, errors } = readJsonl(join(dataDir, STORE.vacancies));
+    if (errors.length) throw new Error('vacancies.jsonl: corrupt lines ' + errors.map(e => e.line).join(', '));
+    const current = loadState(dir).run_id;
+    const keys = new Set();
+    for (const record of records) {
+      if (record.type !== 'decision' || record.run_id === current || !['pass', 'needs_review'].includes(record.decision)) continue;
+      for (const key of record.identity_keys || [record.opportunity_id]) keys.add(key);
+    }
+    for (const key of keys) history.push({ identity_keys: [key], state: 'seen' });
+  }
+  return dedupVacancies(vacancies, history, fb.links, { exactOnly });
 }
 
 export function stepDedup(dir, { now, policy, profile }) {
   const { vacancies } = readJson(dir, FILES.normalized);
   vacancies.forEach(v => assertValid('vacancy', v));
-  const fb = feedbackEffects(loadFeedback(dataDirOf(dir)));
-  const { opportunities, stats } = dedupVacancies(vacancies, [...historyFromProfile(profile), ...fb.history], fb.links);
+  const { opportunities, stats } = groupRun(dir, profile, vacancies);
   writeJson(dir, FILES.opportunities, { schema_version: 1, generated_at: now.toISOString(), policy, stats, opportunities });
   return stats;
 }
@@ -204,7 +232,13 @@ export function stepEvaluate(dir, { now, policy, profile }) {
 
 // Round-robin queue of descriptions to open / links to verify (Phase B).
 export function stepEnrich(dir, { now, profile }) {
-  const queue = enrichmentQueue(readJson(dir, FILES.filtered), loadSources(dataDirOf(dir)), profile, now);
+  const sources = loadSources(dataDirOf(dir));
+  const { vacancies } = normalizeRun(dir, profile, now, sources);
+  const { opportunities } = groupRun(dir, profile, vacancies, true);
+  const results = opportunities.map(o => ({
+    ...o, evaluation: { decision: precheck(o, profile, now) ? 'block' : 'needs_review' },
+  }));
+  const queue = enrichmentQueue({ results }, sources, profile, now);
   writeJson(dir, FILES.enrichment, { schema_version: 1, generated_at: now.toISOString(), ...queue });
   return { total: queue.total, rounds: queue.rounds.length };
 }
@@ -249,7 +283,7 @@ export function stepFinish(dir, { now, profile }) {
 
   replaceRunRecords(join(dataDir, STORE.vacancies), runId, [
     ...normalized.vacancies.map(v => ({ type: 'observation', run_id: runId, observed_at: v.discovered_at, vacancy: v })),
-    ...filtered.results.map(r => ({ type: 'decision', run_id: runId, opportunity_id: r.opportunity_id, member_ids: r.member_ids, decision: r.evaluation.decision, blocked_reason: r.evaluation.blocked_reason, review_reasons: r.evaluation.review_reasons, evaluated_at: r.evaluation.evaluated_at })),
+    ...filtered.results.map(r => ({ type: 'decision', run_id: runId, opportunity_id: r.opportunity_id, member_ids: r.member_ids, identity_keys: r.identity_keys, decision: r.evaluation.decision, blocked_reason: r.evaluation.blocked_reason, review_reasons: r.evaluation.review_reasons, evaluated_at: r.evaluation.evaluated_at })),
   ]);
   replaceRunRecords(join(dataDir, STORE.applications), runId,
     applyResults.map(a => ({ type: 'draft', run_id: runId, opportunity_id: a.opportunity_id, action: a.action, has_draft: !!a.cover_letter_draft, sent: false, at: now.toISOString() })));

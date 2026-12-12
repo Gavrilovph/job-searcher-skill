@@ -169,6 +169,7 @@ export function normalizeVacancy(raw, { now = new Date(), index = 0 } = {}) {
       gross: raw.salary_gross ?? null,
     } : null,
     description,
+    enrichment_attempted: raw.enrichment_attempted === true,
     description_from_origin: raw.description_from_origin === true,
     description_snippet: raw.description_snippet ?? (description ? description.slice(0, 400) : null),
     published_at,
