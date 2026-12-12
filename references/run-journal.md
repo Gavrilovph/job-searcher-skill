@@ -21,6 +21,7 @@ Answers: when was the last run, how long it took, what each source returned. Hum
 | Реестр источников | one item per ledger source: status, found, reason |
 | По площадкам | per source: unique opportunities, pass, needs_review, block |
 | Покрытие | completed tasks, pages, enriched URLs, cache hits and originals |
+| Загрузки страниц | actual loads reported by the agent or sources missing counts |
 | Качество | new opportunities and missing assessments |
 | Воронка | raw → rejected → unique (duplicates, possible duplicates) |
 | Действия | Stage 1: sent 0; drafts; manual |
@@ -38,6 +39,7 @@ Answers: when was the last run, how long it took, what each source returned. Hum
 
 ## Reading the numbers
 
-- `phase_seconds` uses elapsed time between phase boundaries. Collection starts at plan, enrichment spans all batches, assessment runs from dedup to evaluate, and drafting runs from evaluate to report. These intervals include pauses. `elapsed_seconds` ends at the first finish attempt that started persistence. Fixed `--now` values can give zero durations.
-- `listing_pages` comes from the ledger. `enriched_urls`, `cached_urls`, `origins` and `origin_checks` count distinct normalized URLs per run. An origin check needs a verification timestamp and an observed page status. Redirect hops and independent browser activity are outside these counts.
+- `phase_seconds` uses elapsed time between phase boundaries. Collection starts at plan, enrichment spans all batches, assessment runs from dedup to evaluate, and drafting runs from evaluate to report. These intervals include pauses. The finish measurement ends after writing history, before persisting the journal and cleanup. Retries exclude downtime. Fixed `--now` values can give zero durations.
+- `listing_pages` counts listing pages or batches. `opened_pages` sums observed loads from the ledger, including retries and observed redirects. Missing counts give a null total and `missing_page_counts` identifies affected sources. Window totals are null if any run lacks this measurement.
+- `enriched_urls`, `cached_urls`, `origins` and `origin_checks` count distinct normalized URLs per run. An origin check needs a verification timestamp and an observed page status. `reused_checks` counts individual observations that used a cached verdict.
 - `vacancies.jsonl` contains observations, decisions and rejection records. A rejection retains its zero-based input index, source and error after cleanup. Inspect and correct the full rejected record in normalized_vacancies.json before finishing if possible. Unresolved rejections make the run partial.

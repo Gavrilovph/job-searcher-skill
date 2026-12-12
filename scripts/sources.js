@@ -12,7 +12,7 @@ export const sourcesPath = dataDir => join(dataDir, 'sources.json');
 const DAY = 864e5;
 
 // Profile fields that define *what* is searched. Changing any of them triggers a full rescan.
-const SEARCH_FIELDS = ['job_title', 'keywords', 'role_aliases', 'geo_exclusions', 'geo_inclusions', 'work_format', 'experience_level', 'salary_floor', 'salary_currency', 'salary_period', 'show_no_salary', 'user_blockers_global', 'user_blockers_tech', 'role_exclusions', 'employer_exclusions', 'semantic_rules', 'vacancy_languages'];
+const SEARCH_FIELDS = ['job_title', 'keywords', 'role_aliases', 'geo_preference', 'geo_exclusions', 'geo_inclusions', 'work_format', 'experience_level', 'salary_floor', 'salary_currency', 'salary_period', 'show_no_salary', 'user_blockers_global', 'user_blockers_tech', 'role_exclusions', 'employer_exclusions', 'semantic_rules', 'vacancy_languages'];
 const platformId = p => sourceIdOf(typeof p === 'string' ? p : p.domains?.[0] || p.url || p.name);
 export function searchFingerprint(profile, id = 'hh') {
   const platform = (profile.platforms || []).find(p => platformId(p) === id);
@@ -104,7 +104,7 @@ export function scanPlan(profile, sources, now) {
 }
 
 // Coverage comes from the plan, never from an agent's aggregate "checked" alone.
-export function reconcileLedger(ledger, plan = []) {
+export function reconcileLedger(ledger, plan = [], observedSources) {
   const result = structuredClone(ledger);
   const index = (rows, field) => {
     const m = new Map();
@@ -132,6 +132,16 @@ export function reconcileLedger(ledger, plan = []) {
   }
   for (const s of result.sources) {
     index(s.queries || [], 'key');
+    // A positive count with no surviving card for this source cannot advance
+    // its queries, even if the other platforms produced a nonempty run.
+    if (observedSources && s.source_id !== 'discovery' && s.found > 0 && !observedSources.has(s.source_id)
+        && ['checked', 'partial'].includes(s.status)) {
+      s.status = 'partial';
+      s.reason = 'В реестре указаны вакансии, но карточки источника отсутствуют';
+      for (const q of s.queries || []) if (q.status === 'checked') {
+        Object.assign(q, { status: 'not_checked', reason: s.reason });
+      }
+    }
     if (s.status === 'not_scheduled' && !plan.some(p => p.source_id === s.source_id && p.mode === 'not_scheduled')) {
       s.status = 'not_checked';
       s.reason = 'Обязательный источник не проверен';

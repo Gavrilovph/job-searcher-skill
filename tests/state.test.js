@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runPipeline, runDataCommand, FILES, STORE, PRUNE_AFTER_FINISH } from '../scripts/pipeline.js';
-import { createRun, recover, loadState, lockPath } from '../scripts/state.js';
+import { createRun, recover, loadState, lockPath, PHASES } from '../scripts/state.js';
 import { atomicWrite, readJsonl, replaceRunRecords, acquireLock, releaseLock, LockError } from '../scripts/storage.js';
 import { aggregateMetrics } from '../scripts/metrics.js';
 
@@ -209,6 +209,8 @@ test('aggregate metrics over the window', () => {
   fullRun(r2);
   const agg = aggregateMetrics(r.dataDir, { now: LATER, days: 7 });
   assert.equal(agg.runs, 2);
+  assert.equal(agg.opened_pages, null);
+  assert.equal(agg.runs_without_page_counts, 2);
   assert.equal(agg.opportunities, 16);
   assert.equal(agg.sources.hh.runs, 2);
   assert.equal(agg.sources.telegram.incomplete_runs, 2);
@@ -483,4 +485,100 @@ test('no scheduled searches need no parts directory, positive ledger counts cann
   assert.equal(status, 'completed');
   assert.deepEqual([metrics.raw, metrics.planned_tasks, metrics.checked_tasks, metrics.sent], [0, 0, 0, 0]);
   assert.equal(readJsonl(join(dataDir, STORE.vacancies)).records.length, 0);
+});
+
+test('one missed channel out of ten keeps its window through finish and the next plan', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'jss-tg-'));
+  const dir = createRun(dataDir, { now: NOW }).run_dir;
+  const profile = { schema_version: 1, job_title: 'Analyst', platforms: [], platform_exclusions: ['threads'],
+    last_full_discovery_date: '2026-12-09', telegram_channels: Array.from({ length: 10 }, (_, i) => 'channel' + i) };
+  const write = (file, data) => writeFileSync(join(dir, file), JSON.stringify(data));
+  write(FILES.profile, profile);
+  const run = cmd => runPipeline(cmd, dir, { now: NOW });
+  run('plan');
+  const queries = profile.telegram_channels.slice(0, 9).map(key => ({ key, status: 'checked', watermark: 100 }));
+  write(FILES.ledger, { schema_version: 1, sources: [
+    { source_id: 'telegram', name: 'Telegram', found: 0, status: 'checked', pages: 9, opened_pages: 11, queries },
+  ] });
+  for (const step of ['collect', 'enrich', 'normalize', 'dedup', 'evaluate', 'report']) run(step);
+  const { status, metrics } = run('finish').finish;
+  assert.equal(status, 'partial');
+  assert.deepEqual([metrics.planned_tasks, metrics.checked_tasks, metrics.listing_pages, metrics.opened_pages], [10, 9, 9, 11]);
+  assert.deepEqual(metrics.missing_page_counts, []);
+  assert.deepEqual(Object.keys(metrics.phase_seconds), PHASES);
+  assert.match(readFileSync(join(dir, FILES.report), 'utf8'), /channel9/);
+  assert.equal(aggregateMetrics(dataDir, { now: LATER }).opened_pages, 11);
+  const tomorrow = new Date(NOW.getTime() + 86400000);
+  const next = createRun(dataDir, { now: tomorrow }).run_dir;
+  writeFileSync(join(next, FILES.profile), JSON.stringify(profile));
+  runPipeline('plan', next, { now: tomorrow });
+  const tg = JSON.parse(readFileSync(join(next, FILES.plan))).sources.find(s => s.source_id === 'telegram');
+  assert.equal(tg.queries.filter(q => q.mode === 'incremental' && q.watermark === 100).length, 9);
+  assert.equal(tg.queries.find(q => q.key === 'channel9').mode, 'first');
+});
+
+test('bulk duplicates use one check and one assessment per HH id through finish', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'jss-bulk-'));
+  const dir = createRun(dataDir, { now: NOW }).run_dir;
+  const run = (cmd, options) => runPipeline(cmd, dir, { now: NOW, ...options });
+  const write = (file, data) => writeFileSync(join(dir, file), JSON.stringify(data));
+  write(FILES.profile, { schema_version: 1, job_title: 'Analyst', platforms: ['hh'], platform_exclusions: ['threads'],
+    last_full_discovery_date: '2026-12-09' });
+  run('plan');
+  mkdirSync(join(dir, FILES.parts));
+  const urls = ['https://hh.ru/vacancy/100', 'https://hh.ru/vacancy/200'];
+  write('parts/hh.json', Array.from({ length: 1000 }, (_, i) => ({
+    platform: 'hh.ru', title: 'Analyst', company: 'Agency', published_at: '2026-12-09', url: urls[i % 2],
+  })));
+  write(FILES.ledger, { schema_version: 1, sources: [{ source_id: 'hh', name: 'HH', status: 'checked',
+    pages: 10, opened_pages: 12, found: 1000, queries: [{ key: 'Analyst', status: 'checked' }] }] });
+  assert.equal(run('collect').collect.total, 1000);
+  assert.equal(recover(dataDir).next_phase, 'enrich');
+  assert.equal(run('enrich').enrich.total, 2);
+  const body = 'Analyst working on REST API contracts';
+  const input = join(dir, 'batch.json');
+  write('batch.json', Object.fromEntries(urls.map(url => [url, { page_status: 'ok', text: body, response_route: 'page' }])));
+  assert.equal(run('enrich-apply', { input }).remaining, 0);
+  assert.equal(recover(dataDir).next_phase, 'normalize');
+  run('normalize');
+  run('dedup');
+  assert.equal(recover(dataDir).next_phase, 'assess');
+  const ops = JSON.parse(readFileSync(join(dir, FILES.opportunities))).opportunities;
+  assert.equal(ops.length, 2);
+  write(FILES.assessments, { schema_version: 1, assessments: ops.map(o => ({
+    opportunity_id: o.opportunity_id, input_hash: o.input_hash, role: 'match', requirements: 'match', summary: body,
+    evidence: ['role', 'requirements'].map(criterion => ({ criterion, classification: 'match', quote: body,
+      snapshot_id: o.snapshots[0].snapshot_id || o.snapshots[0].id })),
+  })) });
+  assert.equal(recover(dataDir).next_phase, 'evaluate');
+  run('evaluate');
+  const { results } = JSON.parse(readFileSync(join(dir, FILES.filtered)));
+  write(FILES.applyResults, results.filter(r => r.evaluation.decision === 'pass').map(({ opportunity_id, draft_hash }) => ({
+    opportunity_id, draft_hash, action: 'manual_required', cover_letter_draft: 'I design REST API contracts.',
+    cover_letter_sent: false, tg_hr_message_sent: false, applied_at: null,
+  })));
+  run('report');
+  const { metrics: m } = run('finish').finish;
+  assert.deepEqual([m.raw, m.duplicates, m.opportunities, m.enriched_urls, m.opened_pages], [1000, 998, 2, 2, 12]);
+  assert.equal(m.sources.hh.opened_pages, 12);
+  assert.deepEqual([m.unassessed, m.block, m.pass + m.needs_review, m.drafts, m.sent], [0, 0, 2, m.pass, 0]);
+  assert.equal(readJsonl(join(dataDir, STORE.vacancies)).records.filter(x => x.type === 'decision').length, 2);
+  assert.equal(recover(dataDir).next_phase, null);
+});
+
+test('a whole source missing from a nonempty collection cannot advance its scan window', () => {
+  const r = newRun();
+  const path = join(r.runDir, FILES.ledger);
+  const ledger = JSON.parse(readFileSync(path));
+  const absent = ledger.sources.find(s => s.source_id === 'geekjob');
+  Object.assign(absent, { found: 3, queries: [{ key: 'Analyst', status: 'checked', watermark: 123 }] });
+  writeFileSync(path, JSON.stringify(ledger));
+  const { metrics } = fullRun(r).finish;
+  assert.equal(metrics.sources.geekjob.status, 'partial');
+  assert.equal(metrics.sources.hh.status, 'checked');
+  assert.match(readFileSync(join(r.runDir, FILES.report), 'utf8'), /карточки источника отсутствуют/);
+  const { sources } = JSON.parse(readFileSync(join(r.dataDir, 'sources.json')));
+  assert.equal(sources.geekjob.last_successful_scan_at, null);
+  assert.equal(sources.geekjob.queries.Analyst.watermark, null);
+  assert.equal(sources.hh.last_successful_scan_at, NOW.toISOString());
 });

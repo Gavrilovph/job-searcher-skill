@@ -22,10 +22,14 @@ Respect per-query `since`, `watermark` and compatible partial cursors. On resume
 
 Write `sources_ledger.json` incrementally using `schemas/sources-ledger.schema.json`. Keep one row per source and exactly one result per planned `queries[].key`. Include any additional search variants. Use `manual_actions` for actions the user must complete.
 
+Record listing pages or batches in `pages`. Update `opened_pages` through enrichment with actual page loads, including listing, vacancy and original pages, observed redirects and retries. Count shared loads once against the initiating source. Exclude cache hits and scroll batches without navigation. Use zero for a measured zero and null for an unknown count. When an original is already verified in this run reuse the check unless the listing changed or the evidence conflicts. For an origin-only queue item do not reload the mirror.
+
 - `checked` requires a completed search, positive pages or batches read and a numeric found count including zero. Each completed query records its newest watermark if known.
 - `partial` keeps the old watermark and stores the cursor. Include the precise stopping point and reason.
 - `unavailable`, `unsupported` and `not_checked` require a concrete observation and any necessary user action. Do not invent limits or completion.
 - `not_scheduled` applies only to discovery when the plan says so.
+
+Check the active filters and the result heading. An empty search can display suggested jobs below the zero count. Keep recommendations separate from query matches and label any extra search in the ledger. Report the number of collected cards in `found`, even if the site advertises more. A positive count without any retained card from that source keeps its scan window open. If visible and embedded publication dates conflict, verify which is the original posting date or leave it unknown and record the discrepancy.
 
 ## Platform notes
 

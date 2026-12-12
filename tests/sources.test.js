@@ -179,3 +179,10 @@ test('a newly selected channel does not change other windows and stale discovery
   assert.equal(plan.find(p => p.source_id === 'hh').mode, 'incremental');
   assert.equal(plan.at(-1).mode, 'not_scheduled');
 });
+
+test('a different city triggers a fresh sweep even with the same eligible countries', () => {
+  const p = { ...P, geo_preference: 'Yerevan' };
+  const previous = entry({ fingerprint: searchFingerprint(p) });
+  assert.equal(scanWindow(previous, p, NOW, 'hh').mode, 'incremental');
+  assert.equal(scanWindow(previous, { ...p, geo_preference: 'Gyumri' }, NOW, 'hh').mode, 'full_rescan');
+});

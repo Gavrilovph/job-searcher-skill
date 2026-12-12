@@ -269,15 +269,17 @@ export function stepEnrich(dir, { now, profile }) {
 }
 
 // sources_ledger.json is required; apply_results.json (drafts) is optional. Writes report.md (+ copy to reportPath).
-function coverage(dir) {
-  return reconcileLedger(assertValid('sources-ledger', readJson(dir, FILES.ledger)), optional(dir, FILES.plan, { sources: [] }).sources);
+function coverage(dir, filtered) {
+  const observed = filtered && new Set(filtered.results.flatMap(r => r.snapshots.map(x => x.source_id)));
+  return reconcileLedger(assertValid('sources-ledger', readJson(dir, FILES.ledger)), optional(dir, FILES.plan, { sources: [] }).sources, observed);
 }
 
 function reportOutput(dir, profile, now) {
   const state = hasState(dir) ? loadState(dir) : null;
+  const filtered = readJson(dir, FILES.filtered);
   return generateReport({
-    filtered: readJson(dir, FILES.filtered),
-    ledger: coverage(dir),
+    filtered,
+    ledger: coverage(dir, filtered),
     applyResults: optional(dir, FILES.applyResults, []),
     profile: state?.timezone ? { ...profile, timezone: state.timezone } : profile,
     now: state?.timezone ? new Date(state.created_at) : now,
@@ -308,7 +310,7 @@ export function stepFinish(dir, ctx) {
   return withRunGuard(lockPath(dataDirOf(dir)), () => persistRun(dir, ctx));
 }
 
-function persistRun(dir, { now, profile }) {
+function persistRun(dir, { now, profile, clock = () => now }) {
   const state = loadState(dir);
   if (state.phases.finish.status === 'completed') {
     releaseLock(lockPath(dataDirOf(dir)), state.run_id);
@@ -316,6 +318,7 @@ function persistRun(dir, { now, profile }) {
     return { already_finished: true, status: state.status, metrics: state.metrics, profile_updates: state.profile_updates, pruned };
   }
   checkOwner(dir);
+  const attemptStart = now;
   if (state.phases.finish.status === 'in_progress') now = new Date(state.phases.finish.started_at);
   if (state.phases.report.status !== 'completed') throw new Error('finish requires a completed report phase');
   const stale = changedPhase(dir, state);
@@ -327,7 +330,7 @@ function persistRun(dir, { now, profile }) {
   if (sha256(expected) !== report.sha256 || !existsSync(path) || readFileSync(path, 'utf8') !== expected) throw new Error('stale or missing report copy');
   const dataDir = dataDirOf(dir), runId = state.run_id;
   const normalized = readJson(dir, FILES.normalized), opportunities = readJson(dir, FILES.opportunities), filtered = readJson(dir, FILES.filtered);
-  const ledger = coverage(dir);
+  const ledger = coverage(dir, filtered);
   const applyResults = assertValid('apply-results', optional(dir, FILES.applyResults, []));
   const plan = optional(dir, FILES.plan, { sources: [] }).sources;
 
@@ -346,12 +349,15 @@ function persistRun(dir, { now, profile }) {
   replaceRunRecords(join(dataDir, STORE.applications), runId,
     applyResults.map(a => ({ type: 'draft', run_id: runId, opportunity_id: a.opportunity_id, action: a.action, has_draft: !!a.cover_letter_draft?.trim(), sent: false, at: now.toISOString() })));
 
-  const metrics = runMetrics({ plan, normalized, opportunities, filtered, ledger, applyResults, state, now });
+  // Count work through the history writes, excluding downtime before a retry.
+  const end = new Date(now.getTime() + Math.max(0, clock() - attemptStart));
+  Object.assign(state.phases.finish, { started_at: now.toISOString(), finished_at: end.toISOString() });
+  const metrics = runMetrics({ plan, normalized, opportunities, filtered, ledger, applyResults, state, now: end });
   const status = metrics.sources_incomplete.length || metrics.unassessed || metrics.rejected ? 'partial' : 'completed';
   const journalPath = join(dataDir, STORE.journal);
   const profile_updates = { last_run_date: runId.slice(0, 10) };
   if (ledger.sources.some(s => s.source_id === 'discovery' && s.status === 'checked')) profile_updates.last_full_discovery_date = profile_updates.last_run_date;
-  const entry = journalEntry({ state: { ...state, status, updated_at: now.toISOString() }, ledger, metrics,
+  const entry = journalEntry({ state: { ...state, status, updated_at: end.toISOString() }, ledger, metrics,
     profile: { ...profile, ...profile_updates }, timeZone: state.timezone || setting(profile, 'timezone') });
   const journal = existsSync(journalPath) ? readFileSync(journalPath, 'utf8') : '';
   const at = journal.indexOf(`### ${runId}\n`);
@@ -364,7 +370,7 @@ function persistRun(dir, { now, profile }) {
   saveSources(dataDir, recordLinks(applied.sources, normalized.vacancies));
   const cleanup = PRUNE_AFTER_FINISH.filter(n => existsSync(join(dir, n)));
   if (path !== join(dir, FILES.report)) cleanup.push(FILES.report);
-  const completed = completeRun(dir, { status, metrics, now, profileUpdates: profile_updates, cleanup });
+  const completed = completeRun(dir, { status, metrics, now: end, profileUpdates: profile_updates, cleanup });
   const pruned = pruneRun(dir, completed);
   return { status, watermarks: changes, metrics, pruned, profile_updates };
 }
