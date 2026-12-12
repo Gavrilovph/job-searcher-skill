@@ -13,7 +13,7 @@ import { normUrl, dedupVacancies, historyFromProfile } from './dedup.js';
 import { evaluate, precheck } from './filter.js';
 import { assertValid, validate, loadSchema } from './validate.js';
 import { generateReport } from './report.js';
-import { atomicWrite, readJson as readJsonPath, writeJson as writeJsonPath, readJsonl, replaceRunRecords, sha256, releaseLock } from './storage.js';
+import { atomicWrite, readJson as readJsonPath, writeJson as writeJsonPath, readJsonl, replaceRunRecords, sha256, releaseLock, withRunGuard } from './storage.js';
 import { createRun, recover, hasState, loadState, updateState, startPhase, checkOwner, changedPhase, digest, lockPath, finishPhase, failPhase, completeRun, dataDirOf } from './state.js';
 import { loadSources, saveSources, scanPlan, reconcileLedger, applyLedger, recordLinks, useCachedLinks, enrichmentQueue } from './sources.js';
 import { runMetrics, aggregateMetrics, journalEntry } from './metrics.js';
@@ -271,7 +271,7 @@ function reportOutput(dir, profile, now) {
 }
 
 function safeReportPath(dir, path) {
-  const state = hasState(dir) && loadState(dir);
+  const state = hasState(dir) ? loadState(dir) : null;
   const base = resolve(state ? dataDirOf(dir) : dir, 'reports');
   if (dirname(resolve(path)) !== base || !basename(path).endsWith('.md') ||
       (existsSync(base) && lstatSync(base).isSymbolicLink())) throw new Error('report must be an .md file in the reports directory');
@@ -290,13 +290,19 @@ export function stepReport(dir, { now, profile, reportPath }) {
 
 // Persists the run: source watermarks + link cache, jsonl history, metrics, journal, lock release.
 // Replays replace this run only. The planned scan boundary does not move on retries.
-export function stepFinish(dir, { now, profile }) {
+export function stepFinish(dir, ctx) {
+  return withRunGuard(lockPath(dataDirOf(dir)), () => persistRun(dir, ctx));
+}
+
+function persistRun(dir, { now, profile }) {
   const state = loadState(dir);
   if (state.phases.finish.status === 'completed') {
     releaseLock(lockPath(dataDirOf(dir)), state.run_id);
-    if (!state.pruned && state.phases.report.counts?.path) pruneRun(dir, state.phases.report.counts.path, now);
-    return { already_finished: true, status: state.status, metrics: state.metrics };
+    const pruned = state.cleanup_pending ? pruneRun(dir, state) : state.pruned;
+    return { already_finished: true, status: state.status, metrics: state.metrics, profile_updates: state.profile_updates, pruned };
   }
+  checkOwner(dir);
+  if (state.phases.finish.status === 'in_progress') now = new Date(state.phases.finish.started_at);
   if (state.phases.report.status !== 'completed') throw new Error('finish requires a completed report phase');
   const stale = changedPhase(dir, state);
   if (stale) throw new Error('stale run: redo ' + stale);
@@ -317,7 +323,7 @@ export function stepFinish(dir, { now, profile }) {
   }
   const applied = applyLedger(loadSources(dataDir), ledger, plan, profile, new Date(optional(dir, FILES.plan, {}).generated_at || state.created_at));
   const changes = applied.changes;
-  startPhase(dir, 'finish', now);
+  if (state.phases.finish.status !== 'in_progress') startPhase(dir, 'finish', now);
   replaceRunRecords(join(dataDir, STORE.vacancies), runId, [
     ...normalized.vacancies.map(v => ({ type: 'observation', run_id: runId, observed_at: v.discovered_at, vacancy: v })),
     ...filtered.results.map(r => ({ type: 'decision', run_id: runId, opportunity_id: r.opportunity_id, member_ids: r.member_ids, identity_keys: r.identity_keys, decision: r.evaluation.decision, blocked_reason: r.evaluation.blocked_reason, review_reasons: r.evaluation.review_reasons, evaluated_at: r.evaluation.evaluated_at })),
@@ -328,7 +334,10 @@ export function stepFinish(dir, { now, profile }) {
   const metrics = runMetrics({ plan, normalized, opportunities, filtered, ledger, applyResults, state, now });
   const status = metrics.sources_incomplete.length || metrics.unassessed ? 'partial' : 'completed';
   const journalPath = join(dataDir, STORE.journal);
-  const entry = journalEntry({ state: { ...state, status, updated_at: now.toISOString() }, ledger, metrics, profile, timeZone: setting(profile, 'timezone') });
+  const profile_updates = { last_run_date: runId.slice(0, 10) };
+  if (ledger.sources.some(s => s.source_id === 'discovery' && s.status === 'checked')) profile_updates.last_full_discovery_date = profile_updates.last_run_date;
+  const entry = journalEntry({ state: { ...state, status, updated_at: now.toISOString() }, ledger, metrics,
+    profile: { ...profile, ...profile_updates }, timeZone: state.timezone || setting(profile, 'timezone') });
   const journal = existsSync(journalPath) ? readFileSync(journalPath, 'utf8') : '';
   const at = journal.indexOf(`### ${runId}\n`);
   if (at === -1) atomicWrite(journalPath, journal + '\n' + entry);
@@ -338,16 +347,24 @@ export function stepFinish(dir, { now, profile }) {
   }
   checkOwner(dir);
   saveSources(dataDir, recordLinks(applied.sources, normalized.vacancies));
-  completeRun(dir, { status, metrics, now });
-  const pruned = pruneRun(dir, state.phases.report.counts.path, now);
-  return { status, watermarks: changes, metrics, pruned, profile_updates: { last_run_date: runId.slice(0, 10), ...(ledger.sources.some(s => s.source_id === 'discovery' && s.status === 'checked') ? { last_full_discovery_date: runId.slice(0, 10) } : {}) } };
+  const cleanup = PRUNE_AFTER_FINISH.filter(n => existsSync(join(dir, n)));
+  if (path !== join(dir, FILES.report)) cleanup.push(FILES.report);
+  const completed = completeRun(dir, { status, metrics, now, profileUpdates: profile_updates, cleanup });
+  const pruned = pruneRun(dir, completed);
+  return { status, watermarks: changes, metrics, pruned, profile_updates };
 }
 
-// report.md goes only when the report was also written elsewhere (--report).
-function pruneRun(dir, reportPath, now) {
-  const names = [...PRUNE_AFTER_FINISH, ...(reportPath !== join(dir, FILES.report) && existsSync(reportPath) && existsSync(join(dir, FILES.report)) && readFileSync(reportPath, 'utf8') === readFileSync(join(dir, FILES.report), 'utf8') ? [FILES.report] : [])].filter(n => existsSync(join(dir, n)));
+// Only delete known intermediate files. A retry after a partial cleanup
+// records the same list and must still have a verified report copy.
+function pruneRun(dir, state) {
+  const names = [...PRUNE_AFTER_FINISH, FILES.report].filter(n => state.cleanup_pending.includes(n));
+  if (names.includes(FILES.report)) {
+    const report = state.phases.report;
+    const path = safeReportPath(dir, report.counts.path);
+    if (!existsSync(path) || sha256(readFileSync(path)) !== report.sha256) throw new Error('stale or missing report copy');
+  }
   names.forEach(n => rmSync(join(dir, n), { recursive: true, force: true }));
-  updateState(dir, s => { s.pruned = names; }, now);
+  updateState(dir, s => { s.pruned = names; delete s.cleanup_pending; }, new Date(state.updated_at));
   return names;
 }
 
@@ -400,12 +417,12 @@ const RUN_STEPS = {
 
 export function runPipeline(command, dir, { now = new Date(), permissions, reportPath, input } = {}) {
   if (!RUN_STEPS[command]) throw new Error(`unknown command "${command}" (expected ${[...Object.keys(RUN_STEPS), 'init', 'status', 'metrics'].join(' | ')})`);
-  const state = hasState(dir) && loadState(dir);
+  const state = hasState(dir) ? loadState(dir) : null;
   if (state && state.phases.finish.status === 'completed') {
     if (command !== 'finish') throw new Error('run was pruned after finish; start a new run');
   } else if (state) checkOwner(dir);
   const policy = policyOf(permissions);
-  const { profile, warnings } = loadProfile(dir);
+  const { profile, warnings } = state?.phases.finish.status === 'completed' ? { warnings: [] } : loadProfile(dir);
   if (state && ['plan', 'collect'].includes(command)) startPhase(dir, 'collect', now);
   if (state && command === 'enrich-apply' && !existsSync(join(dir, FILES.enrichment))) throw new Error('run enrich first');
   if (state && ['enrich', 'enrich-apply'].includes(command)) startPhase(dir, 'enrich', now);

@@ -1,3 +1,4 @@
+import { spawn, spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, cpSync, readFileSync, writeFileSync, readdirSync, existsSync, mkdirSync } from 'node:fs';
@@ -72,7 +73,7 @@ test('concurrent init while a run is in progress -> LockError', () => {
 
 test('recovery: next phase after an interruption at every stage', () => {
   const r = newRun();
-  assert.equal(recover(r.dataDir).next_phase, 'collect');
+  assert.equal(recover(r.dataDir).next_phase, 'plan');
   runPipeline('plan', r.runDir, { now: NOW });
   assert.equal(recover(r.dataDir).next_phase, 'collect', 'collect in progress until normalize');
   runPipeline('normalize', r.runDir, { now: NOW });
@@ -295,4 +296,80 @@ test('metrics distinguish coverage, fresh results, missing assessments and known
   const next = fullRun(newRun(a.dataDir)).finish.metrics;
   assert.equal(next.new_opportunities, 4);
   assert.ok(Object.hasOwn(next.phase_seconds, 'evaluate'));
+});
+
+const cli = fileURLToPath(new URL('../scripts/pipeline.js', import.meta.url));
+const interrupt = fileURLToPath(new URL('./fixtures/interrupt-finish.js', import.meta.url));
+
+test('finish recovers after each shared write, unlock and cleanup operation', () => {
+  const prepare = () => {
+    const r = newRun();
+    mkdirSync(join(r.runDir, FILES.parts));
+    writeFileSync(join(r.runDir, FILES.enrichment), '{"total":0}');
+    const reportPath = join(r.dataDir, 'reports', r.runId + '.md');
+    for (const cmd of ['plan', 'all', 'report']) runPipeline(cmd, r.runDir, { now: NOW, reportPath });
+    return { ...r, reportPath };
+  };
+  const baseline = prepare();
+  const expected = runPipeline('finish', baseline.runDir, { now: LATER }).finish;
+  const files = [STORE.vacancies, STORE.applications, STORE.journal, 'sources.json'];
+  for (const stop of ['in_progress', ...files, 'completed', 'run.lock', ...expected.pruned, 'pruned']) {
+    const r = prepare();
+    const child = spawnSync(process.execPath, [interrupt, r.runDir, stop], { encoding: 'utf8' });
+    assert.equal(child.status, 92, stop + ': ' + child.stderr);
+    assert.equal(recover(r.dataDir).next_phase, stop === 'pruned' ? null : 'finish', stop);
+    const now = new Date('2026-12-11T09:00Z');
+    if (stop === 'sources.json') assert.throws(() => createRun(r.dataDir, { now }), LockError);
+    const out = runPipeline('finish', r.runDir, { now }).finish;
+    for (const k of ['status', 'metrics', 'profile_updates', 'pruned']) assert.deepEqual(structuredClone(out[k]), structuredClone(expected[k]), stop + ' ' + k);
+    for (const f of files) assert.equal(readFileSync(join(r.dataDir, f), 'utf8'), readFileSync(join(baseline.dataDir, f), 'utf8'), stop + ' ' + f);
+    assert.equal(readFileSync(r.reportPath, 'utf8'), readFileSync(baseline.reportPath, 'utf8'));
+    assert.equal(recover(r.dataDir).next_phase, null);
+    assert.ok(!existsSync(lockPath(r.dataDir)));
+  }
+});
+
+test('simultaneous processes compete for a fresh and a stale lock, previous owner cannot persist', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'jss-race-'));
+  const init = now => new Promise((resolve, reject) => {
+    const proc = spawn(process.execPath, [cli, 'init', dataDir, '--now=' + now, '--tz=Asia/Yerevan']);
+    proc.on('error', reject);
+    proc.on('close', resolve);
+  });
+  for (const now of ['2026-12-09T20:00Z', '2026-12-10T03:00Z']) {
+    const codes = await Promise.all([init(now), init(now)]);
+    assert.deepEqual(codes.sort(), [0, 4]);
+  }
+  const old = join(dataDir, 'runs', '2026-12-10');
+  const current = recover(dataDir);
+  assert.equal(current.run_id, '2026-12-10-2');
+  assert.match(loadState(current.run_dir).errors[0].error, /stale lock/);
+  assert.throws(() => runPipeline('finish', old), LockError);
+  assert.equal(releaseLock(lockPath(dataDir), '2026-12-10'), false);
+  assert.equal(existsSync(join(dataDir, STORE.vacancies)), false);
+});
+
+test('local date across midnight is fixed by init, including profile updates and retries', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'jss-date-'));
+  const now = new Date('2026-12-09T20:00Z');
+  const {run_dir: dir} = createRun(dataDir, {now, timeZone:'Asia/Yerevan'});
+  for (const file of [FILES.profile, FILES.ledger, FILES.raw, FILES.assessments, FILES.applyResults]) cpSync(join(FIXTURE, file), join(dir, file));
+  for (const step of ['plan', 'all', 'report']) runPipeline(step, dir, { now: NOW });
+  for (let i = 0; i < 2; i++) assert.equal(runPipeline('finish', dir, { now: new Date('2026-12-10T22:00Z') }).finish.profile_updates.last_run_date, '2026-12-10');
+  assert.match(readFileSync(join(dataDir, STORE.journal), 'utf8'), /Asia\/Yerevan/);
+});
+
+test('legacy finished runs with six phases remain readable and untouched', () => {
+  const r = newRun();
+  fullRun(r);
+  const path = join(r.runDir, 'state.json'), state = loadState(r.runDir);
+  for (const name of ['enrich', 'assess', 'drafts']) delete state.phases[name];
+  for (const name of ['timezone', 'profile_updates', 'pruned']) delete state[name];
+  for (const name of ['planned_tasks', 'checked_tasks', 'unassessed']) delete state.metrics[name];
+  const before = JSON.stringify(state);
+  writeFileSync(path, before);
+  assert.equal(recover(r.dataDir).next_phase, null);
+  assert.equal(aggregateMetrics(r.dataDir, { now: LATER }).pass, 2);
+  assert.equal(runPipeline('finish', r.runDir).finish.already_finished, true);
+  assert.equal(readFileSync(path, 'utf8'), before);
 });

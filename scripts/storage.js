@@ -1,5 +1,5 @@
-import { readFileSync, writeFileSync, renameSync, existsSync, appendFileSync, mkdirSync, unlinkSync, openSync, closeSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { readFileSync, writeFileSync, renameSync, existsSync, appendFileSync, mkdirSync, unlinkSync, mkdtempSync, readdirSync, rmdirSync, linkSync } from 'node:fs';
+import { dirname, join, basename } from 'node:path';
 import { createHash } from 'node:crypto';
 
 // Write to a temp file in the same directory, then rename: readers never see a half-written file.
@@ -45,18 +45,53 @@ export class LockError extends Error {
   constructor(message, holder) { super(message); this.name = 'LockError'; this.holder = holder; }
 }
 
-// Exclusive create (O_EXCL). A lock older than staleMs may be taken over; the previous holder is returned.
+// Serialize lock handover with shared history writes. Rename publishes a
+// nonempty directory atomically. A crashed process leaves its unique marker,
+// so competing recoveries cannot unlink the replacement owner's marker.
+export function withRunGuard(path, fn) {
+  mkdirSync(dirname(path), { recursive: true });
+  const guard = path + '.busy';
+  const tmp = mkdtempSync(guard + '-');
+  const token = process.pid + '-' + basename(tmp);
+  writeFileSync(join(tmp, token), '');
+  let dir = tmp;
+  try {
+    if (existsSync(guard)) {
+      const [owner] = readdirSync(guard);
+      if (owner) {
+        try { process.kill(Number(owner.split('-')[0]), 0); }
+        catch (e) {
+          if (e.code === 'ESRCH') unlinkSync(join(guard, owner));
+          else if (e.code !== 'EPERM') throw e;
+        }
+      }
+    }
+    renameSync(tmp, guard);
+    dir = guard;
+    return fn();
+  } catch (e) {
+    if (dir === tmp && ['EEXIST', 'ENOTEMPTY', 'ENOENT'].includes(e.code)) throw new LockError('another command is updating this workspace');
+    throw e;
+  } finally {
+    unlinkSync(join(dir, token));
+    try { rmdirSync(dir); } catch (e) {
+      if (!['ENOTEMPTY', 'EEXIST', 'ENOENT'].includes(e.code)) throw e;
+    }
+  }
+}
+
+// Publish a complete file exclusively, even when another process is reading it.
 export function acquireLock(path, owner, { now = new Date(), staleMs }) {
   mkdirSync(dirname(path), { recursive: true });
   const body = JSON.stringify({ ...owner, pid: process.pid, acquired_at: now.toISOString() });
+  const tmp = path + '.' + process.pid + '.tmp';
+  writeFileSync(tmp, body);
   try {
-    const fd = openSync(path, 'wx');
-    writeFileSync(fd, body);
-    closeSync(fd);
+    linkSync(tmp, path);
     return { acquired: true, took_over: null };
   } catch (e) {
     if (e.code !== 'EEXIST') throw e;
-  }
+  } finally { unlinkSync(tmp); }
   const holder = readJson(path);
   if (!Number.isFinite(Date.parse(holder.acquired_at)) || now - new Date(holder.acquired_at) < staleMs) throw new LockError(`another run holds the lock: ${holder.run_id} since ${holder.acquired_at}`, holder);
   atomicWrite(path, body);

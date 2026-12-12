@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { assertValid, validate, loadSchema } from './validate.js';
-import { readJson, writeJson, acquireLock, releaseLock, LockError, sha256 } from './storage.js';
+import { readJson, writeJson, acquireLock, releaseLock, withRunGuard, LockError, sha256 } from './storage.js';
 import { setting } from './config.js';
 
 export const PHASES = Object.freeze(['collect', 'enrich', 'normalize', 'dedup', 'assess', 'evaluate', 'drafts', 'report', 'finish']);
@@ -40,14 +40,26 @@ export function newRunId(dataDir, now, timeZone = 'UTC') {
 
 const phase = () => ({ status: 'pending', started_at: null, finished_at: null, counts: null, error: null });
 
-export function createRun(dataDir, { now = new Date(), timeZone } = {}) {
+export function createRun(dataDir, options = {}) {
+  return withRunGuard(lockPath(dataDir), () => initRun(dataDir, options));
+}
+
+function initRun(dataDir, { now = new Date(), timeZone = 'UTC' }) {
+  const path = lockPath(dataDir);
+  if (existsSync(path)) {
+    const holder = readJson(path);
+    const previous = join(runsDir(dataDir), holder.run_id);
+    if (hasState(previous) && readJson(statePath(previous)).phases?.finish?.status === 'in_progress') {
+      throw new LockError('resume interrupted finish for ' + holder.run_id, holder);
+    }
+  }
   const runId = newRunId(dataDir, now, timeZone);
   const lock = acquireLock(lockPath(dataDir), { run_id: runId }, { now, staleMs: setting({}, 'lock_stale_hours') * 3600e3 });
   const runDir = join(runsDir(dataDir), runId);
   mkdirSync(runsDir(dataDir), { recursive: true });
   mkdirSync(runDir);
   const state = {
-    schema_version: 1, run_id: runId, release_version: RELEASE,
+    schema_version: 1, run_id: runId, release_version: RELEASE, timezone: timeZone,
     created_at: now.toISOString(), updated_at: now.toISOString(), status: 'in_progress', profile_sha256: null,
     phases: Object.fromEntries(PHASES.map(p => [p, phase()])), sources: {}, metrics: null,
     errors: lock.took_over ? [{ phase: 'collect', error: `stale lock of run ${lock.took_over.run_id} taken over`, at: now.toISOString() }] : [],
@@ -114,8 +126,9 @@ export function failPhase(runDir, name, error, now = new Date()) {
   }, now);
 }
 
-export function completeRun(runDir, { status = 'completed', metrics, now = new Date() } = {}) {
-  const s = updateState(runDir, st => { st.status = status; st.metrics = metrics ?? st.metrics;
+export function completeRun(runDir, { status, metrics, profileUpdates, cleanup, now }) {
+  const s = updateState(runDir, st => {
+    Object.assign(st, { status, metrics, profile_updates: profileUpdates, cleanup_pending: cleanup });
     Object.assign(st.phases.finish, { status: 'completed', finished_at: now.toISOString() }); }, now);
   releaseLock(lockPath(dataDirOf(runDir)), s.run_id);
   return s;
@@ -145,10 +158,17 @@ export function recover(dataDir) {
   const dir = runsDir(dataDir);
   const runs = existsSync(dir) ? readdirSync(dir).filter(n => hasState(join(dir, n))).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })) : [];
   if (!runs.length) return { run_id: null, next_phase: 'init', problems: [] };
-  const runId = runs.at(-1), runDir = join(dir, runId);
+  const active = existsSync(lockPath(dataDir)) && readJson(lockPath(dataDir)).run_id;
+  const runId = runs.includes(active) ? active : runs.at(-1), runDir = join(dir, runId);
   let state;
   try { state = loadState(runDir); } catch (e) { return { run_id: runId, run_dir: runDir, next_phase: 'init', problems: [`state.json unusable: ${e.message}`] }; }
-  if (state.phases.finish.status === 'completed') return { run_id: runId, run_dir: runDir, status: state.status, next_phase: null, problems: [] };
+  if (state.phases.finish.status === 'completed') {
+    const pending = state.cleanup_pending || active === runId;
+    return { run_id: runId, run_dir: runDir, status: state.status, next_phase: pending ? 'finish' : null,
+      problems: pending ? ['finish cleanup pending'] : [], profile_updates: state.profile_updates };
+  }
+  if (!state.plan_sha256) return { run_id: runId, run_dir: runDir, next_phase: 'plan',
+    problems: existsSync(join(runDir, 'profile.snapshot.json')) ? [] : ['profile.snapshot.json missing'] };
   const problems = [];
   const stale = changedPhase(runDir, state);
   if (stale === 'plan') return { run_id: runId, run_dir: runDir, next_phase: 'plan', problems: ['profile or plan changed'] };
