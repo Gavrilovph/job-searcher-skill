@@ -29,9 +29,12 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["opportunity_id", "id", "source_id", "title", "snapshots", "evaluation"],
+        "required": ["opportunity_id", "id", "source_id", "title", "snapshots", "evaluation", "input_hash", "draft_hash", "assessment_required"],
         "properties": {
           "opportunity_id": { "type": "string", "minLength": 1 },
+          "input_hash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+          "draft_hash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+          "assessment_required": { "type": "boolean" },
           "snapshots": { "type": "array", "minItems": 1, "items": { "$ref": "vacancy" } },
           "ranking": {
             "type": ["object", "null"],
@@ -49,12 +52,14 @@
             "type": "object",
             "required": ["decision", "blocked_reason", "review_reasons", "criteria"],
             "properties": {
+              "assessment_summary": { "type": ["string", "null"] },
+              "evidence": { "type": "array" },
               "decision": { "enum": ["pass", "needs_review", "block"] },
               "blocked_reason": { "type": ["string", "null"] },
               "review_reasons": { "type": "array", "items": { "type": "string" } },
               "criteria": {
                 "type": "array",
-                "minItems": 12,
+                "minItems": 14,
                 "items": {
                   "type": "object",
                   "required": ["criterion", "result", "reason_code", "complete"],

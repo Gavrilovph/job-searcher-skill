@@ -9,3 +9,6 @@ export function setting(profile, key) {
   const v = profile?.[key];
   return v === undefined || v === null || v === '' ? DEFAULTS[key] : v;
 }
+
+export const PLATFORMS = JSON.parse(readFileSync(new URL('../config/platforms.json', import.meta.url), 'utf8')).platforms;
+export const STATUS_RU = { checked: 'проверен', partial: 'проверен частично', unavailable: 'недоступен', unsupported: 'не поддерживает нужный поиск', not_checked: 'не проверен', not_scheduled: 'не по расписанию' };

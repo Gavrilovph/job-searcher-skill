@@ -29,3 +29,9 @@ test('blocker in both global and tech lists produces a warning', () => {
 test('invalid english level is rejected by schema', () => {
   assert.throws(() => normalizeProfile({ english_level: 'expert' }), /english_level/);
 });
+
+test('invalid search settings fail before collection', () => {
+  for (const input of [{ batch_size: 0 }, { daily_overlap_days: -1 }, { threads_queries: 'x' }, { timezone: 'Wrong/Zone' }]) {
+    assert.throws(() => normalizeProfile(input));
+  }
+});

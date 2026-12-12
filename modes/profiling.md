@@ -20,7 +20,7 @@ Please reply / Напишите:
 English / Русский / Español / Deutsch / Français / 中文 / Other — specify
 ```
 
-Save the chosen language as `language: [value]` in the profile. **Use this language for ALL subsequent messages, onboarding questions and reports — without exception.** Cover letter drafts are written in the language of the vacancy (`references/cover-letter.md`), independently of this setting.
+Save the chosen language as `language: [value]` in the profile. Use this language in messages and summaries. Explain that the current report template has Russian headings. Cover letter drafts are written in the language of the vacancy (`references/cover-letter.md`), independently of this setting.
 
 ### Step 0b: Security self-audit
 
@@ -90,9 +90,11 @@ Let's set up your search profile. Answer everything at once — I'll remember it
 After the user responds:
 - PDF → read contents, extract key skills, stack, experience
 - Profile link → open in browser, read, extract data
-- Save everything to the profile (see «Where the profile lives» in the main file), including:
+- Save confirmed settings to the workspace profile using `references/profile-template.md`. Include the following fields.
   - `job_title: [value]` — the user's own name for their profession
-  - `keywords: [list]` — search keywords
+  - `keywords: [list]`
+  - `role_aliases` for alternative titles and `skills` for confirmed skills
+  - `threads_queries` and `threads_accounts` for desired searches and accounts
   - `geo_preference: [value]` — where they work from
   - `geo_exclusions: [list]` — geographic restrictions to exclude; use the token `RU-only` for «remote only inside Russia» (the filter recognises exactly this token)
   - `geo_inclusions: [list or "any"]` — geographic restrictions to include
@@ -102,7 +104,7 @@ After the user responds:
   - `show_no_salary: [yes/no]`
   - `experience_years: [N]`
   - `experience_level: [junior/mid/senior/lead]`
-  - `user_blockers_tech: [list]` — answer 8a (matched only in the requirements/duties blocks)
+  - `user_blockers_tech: [list]` — answer 8a (mandatory technologies and duties)
   - `user_blockers_global: [list]` — answer 8b (matched in the full text)
   - `role_exclusions: [list]` — answer 8c (matched in the title)
   - `resume_url: [URL]` — link from question 11

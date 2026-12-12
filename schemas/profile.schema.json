@@ -10,6 +10,18 @@
     "timezone": { "type": ["string", "null"] },
     "platforms": { "type": "array", "items": { "type": ["string", "object"] } },
     "platform_exclusions": { "type": "array", "items": { "type": "string" } },
+    "telegram_channels": { "type": "array", "items": { "type": ["string", "object"] } },
+    "threads_accounts": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "threads_queries": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "batch_size": { "type": ["integer", "null"], "minimum": 1 },
+    "first_run_days": { "type": ["integer", "null"], "minimum": 1 },
+    "threads_first_run_days": { "type": ["integer", "null"], "minimum": 1 },
+    "threads_overlap_days": { "type": ["integer", "null"], "minimum": 0 },
+    "daily_overlap_days": { "type": ["integer", "null"], "minimum": 0 },
+    "telegram_overlap_posts": { "type": ["integer", "null"], "minimum": 0 },
+    "full_rescan_interval_days": { "type": ["integer", "null"], "minimum": 1 },
+    "link_check_ttl_hours": { "type": ["integer", "null"], "minimum": 0 },
+    "last_full_discovery_date": { "type": ["string", "null"], "format": "date-time" },
     "job_title": { "type": ["string", "null"] },
     "keywords": { "type": "array", "items": { "type": "string" } },
     "role_aliases": { "type": "array", "items": { "type": "string" } },
@@ -31,7 +43,7 @@
     "user_blockers_global": { "type": "array", "items": { "type": "string" } },
     "role_exclusions": { "type": "array", "items": { "type": "string" } },
     "employer_exclusions": { "type": "array", "items": { "type": "string" } },
-    "semantic_rules": { "type": "array", "items": { "type": "string" }, "description": "free-text rules the LLM applies by meaning; they can only downgrade a decision (semantic_vetoes.json)" },
+    "semantic_rules": { "type": "array", "items": { "type": "string" }, "description": "Free-text exclusions checked by the agent with quoted evidence" },
     "show_no_salary": { "type": ["boolean", "null"] },
     "salary_floor": { "type": ["number", "null"], "minimum": 0 },
     "salary_currency": { "type": ["string", "null"], "pattern": "^[A-Z]{3}$" },
@@ -52,6 +64,7 @@
     },
     "rank_min_completeness": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
     "history": { "type": "array", "items": { "type": "object" } },
-    "user_states": { "type": "object" }
+    "force_discovery": { "type": "boolean" },
+    "rank_feedback_points": { "type": ["number", "null"], "minimum": 0 }
   }
 }

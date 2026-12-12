@@ -8,14 +8,6 @@ const L = '[\\p{L}\\p{N}]';
 // Whole-term match with Unicode boundaries, case-insensitive. "1С" does not match inside "Р1С".
 export const termRegex = term => new RegExp(`(?<!${L})${escRe(norm(term)).replace(/\s+/g, '[\\s\\-]+')}(?!${L})`, 'giu');
 
-// Role phrase with light Russian morphology: long Cyrillic words match their inflections
-// («системный аналитик» ~ «системного аналитика»).
-export function rolePhraseRegex(phrase) {
-  const words = norm(phrase).toLowerCase().split(/[\s\-]+/).filter(Boolean);
-  const parts = words.map(w => (/[а-я]/.test(w) && w.length >= 5 ? escRe(w.slice(0, -2)) + '\\p{L}{0,4}' : escRe(w) + '(?:s)?'));
-  return new RegExp(`(?<!${L})${parts.join('[\\s\\-]+')}(?!${L})`, 'iu');
-}
-
 const HEADINGS = [
   ['requirements', 'требовани[яй]|ожидани[яй]|обязанности|задачи|чем\\s+предстоит\\s+заниматься|что\\s+нужно\\s+делать|что\\s+мы\\s+ждем|requirements|responsibilities|you\\s+will|what\\s+you.ll\\s+do|must\\s+have|qualifications'],
   ['optional', 'будет\\s+плюсом|желательно|приветствуется|nice\\s+to\\s+have|bonus\\s+points|preferred|плюсом\\s+будет'],
@@ -41,8 +33,6 @@ export function sections(desc) {
   marks.forEach((m, k) => out.push({ kind: m.kind, start: m.i, text: text.slice(m.i, marks[k + 1] ? marks[k + 1].i : text.length) }));
   return out;
 }
-
-export const sentences = text => norm(text).split(/(?<=[.!?;])\s+|\n+/).map(s => s.trim()).filter(Boolean);
 
 export const OPTIONAL_MARKERS = /будет\s+плюсом|плюсом\s+будет|как\s+плюс|приветству|желательн|не\s+обязател|необязател|не\s+требуется|nice\s+to\s+have|is\s+a\s+plus|would\s+be\s+a\s+plus|preferred|optional|bonus|not\s+required|not\s+mandatory/iu;
 export const NEGATION_MARKERS = /(?<![\p{L}])(без|не\s+используем|не\s+работаем|не\s+связан|кроме|no|not|without|никакого)(?![\p{L}])/iu;

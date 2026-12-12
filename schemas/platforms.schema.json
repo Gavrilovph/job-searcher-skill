@@ -15,6 +15,7 @@
           "source_id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
           "name": { "type": "string" },
           "url": { "type": "string", "pattern": "^https://" },
+          "aliases": { "type": "array", "items": { "type": "string" } },
           "domains": { "type": "array", "items": { "type": "string" } },
           "kind": { "enum": ["platform", "telegram", "threads", "aggregator", "career_page"] },
           "regions": { "type": "array", "items": { "type": "string" } },

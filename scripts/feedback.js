@@ -31,10 +31,11 @@ export function activeFeedback(records) {
 
 export function addFeedback(dataDir, input, now = new Date()) {
   const records = loadFeedback(dataDir);
-  if (!NEEDS[input.type]) throw new FeedbackError(`unknown feedback type "${input.type}" (expected ${FEEDBACK_TYPES.join(' | ')})`);
+  if (!Object.hasOwn(NEEDS, input.type)) throw new FeedbackError(`unknown feedback type "${input.type}" (expected ${FEEDBACK_TYPES.join(' | ')})`);
   const missing = NEEDS[input.type].filter(f => !input[f]);
   if (missing.length) throw new FeedbackError(`feedback "${input.type}" needs ${missing.join(', ')}`);
   if (input.type === 'undo' && !activeFeedback(records).some(r => r.id === input.ref)) throw new FeedbackError(`no active feedback "${input.ref}" to undo`);
+  if (['same', 'different'].includes(input.type) && input.opportunity_id === input.other_id) throw new FeedbackError('feedback needs two distinct ids');
   const record = { schema_version: 1, id: `fb-${records.length + 1}`, at: now.toISOString(), type: input.type };
   for (const f of FIELDS) if (input[f]) record[f] = input[f];
   appendJsonl(join(dataDir, FEEDBACK_FILE), [assertValid('feedback', record)]);

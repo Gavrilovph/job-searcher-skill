@@ -4,7 +4,7 @@ import { rankResult, FACTORS } from '../scripts/rank.js';
 
 const C = (criterion, result = 'pass', reason_code = 'ok', extra = {}) => ({ criterion, result, reason_code, complete: true, evidence: null, ...extra });
 const DESCRIPTION = 'Требования: SQL, BPMN, Java. Будет плюсом: Kafka.';
-const ev = (term, classification, quote = term) => ({ criterion: 'skill', term, classification, quote });
+const ev = (term, classification, quote = term) => ({ snapshot_id: 'hh_1', criterion: 'skill', term, classification, quote });
 const FULL_EVIDENCE = [ev('SQL', 'required'), ev('BPMN', 'required'), ev('Kafka', 'optional')];
 
 function R({ decision = 'pass', crit = {}, requirements = { experience_years_min: 3 }, evidence = FULL_EVIDENCE, title = 'Системный аналитик', company = 'Acme', id = 'src:hh:1' } = {}) {
@@ -15,8 +15,8 @@ function R({ decision = 'pass', crit = {}, requirements = { experience_years_min
   };
   return {
     opportunity_id: id, identity_keys: [id], title, company, requirements,
-    snapshots: [{ id: 'hh_1', title, description: DESCRIPTION, semantic_evidence: evidence }],
-    evaluation: { decision, criteria: Object.values(criteria) },
+    snapshots: [{ id: 'hh_1', title, description: DESCRIPTION }],
+    evaluation: { decision, evidence, criteria: Object.values(criteria) },
   };
 }
 const P = { experience_years: 5, skills: ['SQL', 'BPMN', 'Kafka'] };

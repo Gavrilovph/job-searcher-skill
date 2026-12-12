@@ -21,19 +21,19 @@
 
 ## Архитектура
 
-LLM-агент собирает данные и пишет JSON-handoff'ы; все решения принимает Node CLI без зависимостей и без сети.
+Агент выбирает поисковые запросы, собирает описания и оценивает роль и требования. Локальный CLI на Node.js проверяет ограничения и цитаты, объединяет дубли и формирует отчёт. Сетевых запросов из CLI нет.
 
 ```
-profile.md ─► profile.snapshot.json ─► plan (окна сканирования из sources.json)
-  ─► Agent 1: raw_vacancies.json + sources_ledger.json
-  ─► CLI: normalize → dedup → evaluate (+ rank) ─► filtered_vacancies.json
-  ─► enrich (round-robin очередь описаний/ссылок) ─► повтор all
-  ─► report (locked 8 секций, self-check) ─► finish (sources.json, history, journal)
+profile.md → profile.snapshot.json → plan
+  → сбор по плану → collect → enrich → enrich-apply по пакетам
+  → normalize → dedup → assessments.json → evaluate
+  → обязательные письма для pass → report → finish
 ```
 
-- Каждый handoff валидируется по `schemas/*.schema.json`; запись атомарная; `runs/<run_id>/state.json` + lock.
-- Текст вакансий — данные, не инструкции (тест на prompt injection).
-- LLM даёт только проверяемые цитаты (`semantic_evidence.json`); `pass / needs_review / block` решает код.
+- Для явно другой роли нужна цитата. Смежная роль и сомнения в навыках направляются на проверку.
+- Агент копирует `input_hash` из `opportunities.json` и `draft_hash` из `filtered_vacancies.json`. Устаревшие результаты требуют пересмотра.
+- История, состояние сканирования и метрики сохраняются в рабочем каталоге. Данные страниц не могут менять разрешения.
+- Новая схема оценок применяется к новым запускам. Перед обновлением завершите активный поиск на прежней версии.
 
 Подробно: [`modes/orchestrator.md`](./modes/orchestrator.md), фильтры и ранжирование — [`references/filters.md`](./references/filters.md).
 
@@ -51,6 +51,8 @@ ln -s ~/Documents/Repositories/job-searcher-skill ~/.cursor/skills/job-searcher
 ## Тесты
 
 ```bash
+npm run benchmark   # локальный замер дедупликации
+node tests/quality.js   # полнота и точность на размеченной выборке из 60 случаев
 npm test     # node --test "tests/**/*.test.js", офлайн, без зависимостей
 ```
 
@@ -78,15 +80,15 @@ npm test     # node --test "tests/**/*.test.js", офлайн, без завис
 Запусти сегодняшний поиск работы
 ```
 
-Отчёт: `job-searcher-data/reports/YYYY-MM-DD.md`.
+Отчёт сохраняется в `job-searcher-data/reports/<run_id>.md`. Повторным запускам добавляется суффикс `-2`, `-3` и далее.
 
 ## Структура
 
 ```
 SKILL.md        правила + карта режимов
-modes/          profiling, orchestrator, daily-search, telegram, threads, apply, report
+modes/          profiling, orchestrator, daily-search, telegram, threads, report
 references/     platforms, filters, dedup, freshness, profile-template, run-journal, hh-api-setup, tests-baseline
-scripts/        pipeline.js (CLI) и модули: normalize, dedup, freshness, filter, salary, rank, report, state, sources, feedback, metrics
+scripts/        pipeline.js (CLI) и модули: normalize, dedup, freshness, filter, salary, assessment, rank, report, state, sources, feedback, metrics
 schemas/        контракты handoff'ов и хранилища
 config/         permissions.json, defaults.json, platforms.json (реестр возможностей площадок)
 templates/      report.md (locked)

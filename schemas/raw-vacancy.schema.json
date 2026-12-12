@@ -1,6 +1,6 @@
 {
   "$id": "raw-vacancy",
-  "description": "Collector output (Agent 1, LLM + browser). Lenient: normalize.js maps it to the vacancy contract. Dates: ISO-8601 strings or epoch numbers.",
+  "description": "Search and enrichment output. Lenient: normalize.js maps it to the vacancy contract. Dates: ISO-8601 strings or epoch numbers.",
   "type": "object",
   "required": ["platform", "title"],
   "properties": {
@@ -11,6 +11,12 @@
     "company": { "type": ["string", "null"] },
     "url": { "type": ["string", "null"] },
     "post_url": { "type": ["string", "null"] },
+    "enrichment_attempted": { "type": "boolean" },
+    "experience_years_required": { "type": ["number", "null"], "minimum": 0 },
+    "english_level_required": { "type": ["string", "null"] },
+    "work_permit_countries_required": { "type": ["array", "null"], "items": { "type": "string" } },
+    "description_from_origin": { "type": "boolean" },
+    "response_route": { "enum": ["page", "contact", "unknown", null] },
     "tg_message_link": { "type": ["string", "null"] },
     "source_channel": { "type": ["string", "null"] },
     "is_repost": { "type": ["boolean", "null"] },
@@ -33,7 +39,7 @@
     "page_status": { "type": ["string", "null"], "enum": ["ok", "not_found", "error", "unchecked", null] },
     "page_available": { "type": ["boolean", "null"] },
     "closed": { "type": ["boolean", "null"] },
-    "contacts": { "type": ["array", "null"] },
+    "contacts": { "type": ["array", "null"], "description": "For a verified contact include type, value and an HTTPS source_url." },
     "ats_requisition_id": { "type": ["string", "null"] },
     "canonical_url_verified": { "type": ["boolean", "null"] },
     "is_aggregator": { "type": ["boolean", "null"] },
@@ -45,7 +51,6 @@
       "evidence": { "type": ["string", "null"] },
       "verified_at": { "type": ["string", "number", "null"] }
     } },
-    "semantic_evidence": { "type": ["array", "null"] },
     "raw": { "type": ["object", "null"] }
   }
 }

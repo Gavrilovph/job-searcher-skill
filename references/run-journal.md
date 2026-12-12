@@ -5,7 +5,7 @@ Answers: when was the last run, how long it took, what each source returned. Hum
 ## Where it is kept
 
 - **One markdown file:** `job-searcher-data/run-journal.md`, newest run at the **bottom**.
-- Written only by `pipeline.js finish <run_dir>` (one entry per `run_id`; repeating `finish` is a no-op). Re-running `normalize` / `dedup` / `evaluate` / `report` after `finish` reopens it: the next `finish` replaces this run's journal entry and its records in `vacancies.jsonl` / `applications.jsonl`, but does not move scan windows in `sources.json` again. Do not write or edit rows by hand.
+- Written only by `pipeline.js finish <run_dir>` (one entry per `run_id`; repeating `finish` is a no-op). A completed run is immutable. Finish removes regenerable intermediate data only after persistence. Retry interrupted finish with the same run ID. Use a new run for a new search.
 - Profile stores `last_run_date` (copied from `finish` output `profile_updates`) and `last_full_discovery_date`.
 - Not part of the locked daily report.
 
@@ -20,6 +20,9 @@ Answers: when was the last run, how long it took, what each source returned. Hum
 | Старт – конец | local time (`--tz`), duration |
 | Реестр источников | one item per ledger source: status, found, reason |
 | По площадкам | per source: unique opportunities, pass, needs_review, block |
+| Покрытие | completed tasks, pages, enriched URLs, cache hits and originals |
+| Загрузки страниц | actual loads reported by the agent or sources missing counts |
+| Качество | new opportunities and missing assessments |
 | Воронка | raw → rejected → unique (duplicates, possible duplicates) |
 | Действия | Stage 1: sent 0; drafts; manual |
 | Итоги | pass; needs_review; block |
@@ -30,5 +33,13 @@ Answers: when was the last run, how long it took, what each source returned. Hum
 
 ## How it is used
 
-1. **Start:** `pipeline.js status` for the last run; `pipeline.js metrics --days=7` for trends (yield per source, block reasons, duplicates, durations). If captcha/429 was recorded for a platform in the last 7 days, double pacing for it.
+1. **Start:** `pipeline.js status` for the last run; `pipeline.js metrics job-searcher-data --days=7` for trends (yield per source, block reasons, duplicates, durations). If captcha/429 was recorded for a platform in the last 7 days, double pacing for it.
 2. **Timing questions:** answer from `metrics` / journal rows only; if < 3 runs, say the sample is small.
+
+
+## Reading the numbers
+
+- `phase_seconds` uses elapsed time between phase boundaries. Collection starts at plan, enrichment spans all batches, assessment runs from dedup to evaluate, and drafting runs from evaluate to report. These intervals include pauses. The finish measurement ends after writing history, before persisting the journal and cleanup. Retries exclude downtime. Fixed `--now` values can give zero durations.
+- `listing_pages` counts listing pages or batches. `opened_pages` sums observed loads from the ledger, including retries and observed redirects. Missing counts give a null total and `missing_page_counts` identifies affected sources. Window totals are null if any run lacks this measurement.
+- `enriched_urls`, `cached_urls`, `origins` and `origin_checks` count distinct normalized URLs per run. An origin check needs a verification timestamp and an observed page status. `reused_checks` counts individual observations that used a cached verdict.
+- `vacancies.jsonl` contains observations, decisions and rejection records. A rejection retains its zero-based input index, source and error after cleanup. Inspect and correct the full rejected record in normalized_vacancies.json before finishing if possible. Unresolved rejections make the run partial.

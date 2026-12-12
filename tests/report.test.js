@@ -27,7 +27,7 @@ test('locked 8 sections in order, Stage 1 sends = 0', () => {
   assert.deepEqual([...markdown.matchAll(/^## (.+?)(?: \[\d+\])?$/gm)].map(m => m[1]), SECTIONS);
   assert.match(markdown, /^## Авто-отклики \[0\]\nНет вакансий$/m);
   assert.match(markdown, /^## TG-сообщения отправлены \[0\]\nНет вакансий$/m);
-  assert.match(markdown, /^0 авто-откликов, 0 TG-сообщений, 3 вакансии требуют ручного отклика$/m);
+  assert.match(markdown, /^0 авто-откликов, 0 TG-сообщений, 2 вакансии требуют ручного отклика$/m);
 });
 
 test('manual list order: pass before review, then ready before needs_info, then higher fit', () => {
@@ -52,7 +52,7 @@ test('manual rows: links without tracking, TG message link, review reason, lette
   assert.match(markdown, /\[Системный аналитик\]\(https:\/\/hh\.ru\/vacancy\/1001\)/);
   assert.doesNotMatch(markdown, /utm_source/);
   assert.match(markdown, /https:\/\/t\.me\/fintech_hr\/42/);
-  assert.match(markdown, /⚠️ проверить: роль указана только в тексте/);
+  assert.match(markdown, /⚠️ проверить: смежная роль/);
   assert.match(markdown, /\[письмо ↓1\]\(#letter-1\)/);
 });
 
@@ -62,7 +62,7 @@ test('manual rows do not repeat the vacancy link; no route -> «через ст�
   const row = markdown.split('\n').find(l => l.includes('hh.ru/vacancy/1001'));
   assert.equal((row.match(/hh\.ru\/vacancy\/1001/g) || []).length, 1);
   const { inputs } = evaluated();
-  inputs.filtered.results.find(r => r.evaluation.decision === 'pass').contacts = [{ type: 'telegram', value: '@hr_bot' }];
+  inputs.filtered.results.find(r => r.evaluation.decision === 'pass').contacts = [{ type: 'telegram', value: '@hr_bot', source_url: 'https://example.org/job' }];
   assert.match(generateReport(inputs).markdown, /контакт: @hr_bot · \[письмо/);
 });
 
@@ -183,4 +183,52 @@ test('reason labels', () => {
 
 test('ReportError lists problems', () => {
   assert.match(new ReportError(['a', 'b']).message, /a; b/);
+});
+
+test('an open original does not replace the Telegram permalink', () => {
+  const { inputs } = evaluated();
+  const post = inputs.filtered.results.find(r => r.source_kind === 'telegram' && r.evaluation.decision === 'needs_review');
+  post.origin = { page_status: 'ok', url: 'https://example.org/career/ABC' };
+  const line = generateReport(inputs).markdown.split('\n').find(l => l.includes('t.me/fintech_hr/42'));
+  assert.match(line, /первоисточник.*example.org\/career\/ABC/);
+});
+
+test('hidden status overrides a second visible reason', () => {
+  const { inputs } = evaluated();
+  const dismissed = inputs.filtered.results.find(r => r.evaluation.blocked_reason === 'already-applied');
+  dismissed.evaluation.blocked_reason = 'role-mismatch';
+  assert.equal(generateReport(inputs).stats.blocked_hidden, 2);
+});
+
+test('stale drafts, duplicate drafts and inconsistent counts fail the handoff', () => {
+  const { inputs } = evaluated();
+  const a = inputs.applyResults[0];
+  assert.throws(() => generateReport({ ...inputs, applyResults: [a, a] }), /duplicate/);
+  a.draft_hash = '0'.repeat(64);
+  assert.throws(() => generateReport(inputs), /stale draft/);
+  inputs.filtered.summary.pass++;
+  assert.throws(() => generateReport(inputs), /inconsistent/);
+});
+
+test('untrusted fields cannot add Markdown links, HTML or headings', () => {
+  const { inputs } = evaluated();
+  const r = inputs.filtered.results.find(r => r.evaluation.decision === 'pass');
+  r.company = '<img src=x> | [click](https://fake.invalid)';
+  r.title = 'Title](https://fake.invalid)';
+  inputs.ledger.sources[0].reason = '\n## fake section';
+  const { markdown } = generateReport(inputs);
+  assert.doesNotMatch(markdown, /<img|\]\(https:\/\/fake|^## fake/m);
+  assert.match(markdown, /&lt;img/);
+});
+
+test('recent publication does not imply availability of an unchecked page or original', () => {
+  const { inputs } = evaluated();
+  const review = inputs.filtered.results.find(r => r.evaluation.decision === 'needs_review');
+  for (const reason_code of ['origin-not-found', 'page-unavailable', 'page-unchecked']) {
+    const freshness = review.evaluation.criteria.find(c => c.criterion === 'freshness');
+    Object.assign(freshness, { reason_code, result: 'review', detail: { age_status: 'fresh', age_days: 1 } });
+    const row = generateReport(inputs).markdown.split('\n').find(l => l.includes('/fintech_hr/42'));
+    assert.ok(row.includes(labelOf(reason_code)));
+    assert.doesNotMatch(row, /актуальна/);
+  }
 });

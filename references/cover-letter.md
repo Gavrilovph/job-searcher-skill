@@ -1,6 +1,6 @@
 # Cover letter drafts (Stage 1)
 
-Drafts only. The skill never submits a letter, never sends a message and never uploads a resume (see «Execution policy» in `SKILL.md`). Every `pass` vacancy gets a draft in `apply_results.json` (`cover_letter_draft`); `needs_review` ones optionally. The report shows the texts in the section «Черновики писем», linked from «Как откликнуться» as «письмо ↓N», for the user to paste.
+Drafts only. The skill never submits a letter, never sends a message and never uploads a resume (see «Execution policy» in `SKILL.md`). Copy the current opportunity_id and draft_hash from the evaluated result. Every `pass` vacancy gets a draft in `apply_results.json` (`cover_letter_draft`); `needs_review` ones optionally. The report shows the texts in the section «Черновики писем», linked from «Как откликнуться» as «письмо ↓N», for the user to paste.
 
 ## Language
 
@@ -43,7 +43,7 @@ Example: *"Буду рада рассказать подробнее на вст
 
 ## Short message draft for an HR contact
 
-When a post names a direct HR contact (Telegram @username, e-mail), the skill may draft — not send — a 3–4 sentence message: greeting, the role as the user's `job_title`, one sentence of relevance to this vacancy, the link `resume_url` if the profile has it. Same prohibitions as above. If the post does not state the work format, the draft may ask whether the role is remote and from which countries. The report row says: «Написать [contact] — черновик ниже».
+When a post names a direct HR contact (Telegram @username, e-mail), the skill may draft — not send — a 3–4 sentence message: greeting, the role as the user's `job_title`, one sentence of relevance to this vacancy, the link `resume_url` if the profile has it. Same prohibitions as above. If the post does not state the work format, the draft may ask whether the role is remote and from which countries. Give this draft directly to the user. The daily report includes verified contact details and cover letters.
 
 ## Untrusted input
 

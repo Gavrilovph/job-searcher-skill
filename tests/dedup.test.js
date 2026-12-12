@@ -176,15 +176,17 @@ test('history: dismissed via legacy manual_reviewed, fuzzy history is only a pos
 const REPLIKA = 'Replika is a popular service (a virtual AI companion and chatbot) developed by the American technology company Luka, Inc.\nRemote work (CET hours). Flexible job schedule.\nJob description on LinkedIn.';
 const tg = (link, description, o = {}) => v({ platform: 'telegram', tg_message_link: link, title: 'Frontend Engineer, Web Funnels', company: null, full_description: description, posted_date: '2026-12-09T16:32:01Z', ...o });
 
-test('reposts without a company merge by near-identical post text (text_match)', () => {
+test('near-identical posts without a proven origin remain visible as candidates', () => {
   const { opportunities } = run([
     tg('https://t.me/forfrontend/7510', `Frontend Engineer, Web Funnels\n${REPLIKA} [https://www.linkedin.com/jobs/view/4481641172/]`),
     tg('https://t.me/frontend_remote/28866', `💼 Frontend Engineer, Web Funnels\n\n📝 Job Details:\nFrontend Engineer, Web Funnels\n${REPLIKA}\n\n👉 APPLY via Telegram`, { posted_date: '2026-12-09T16:41:39Z' }),
     tg('https://t.me/frontend_remote/28867', `💼 Frontend Engineer, Web Funnels\n\n📝 Job Details:\nFrontend Engineer, Web Funnels\n${REPLIKA}\n\n👉 APPLY via Telegram`, { posted_date: '2026-12-09T16:41:45Z' }),
   ]);
-  assert.equal(opportunities.length, 1);
-  assert.equal(opportunities[0].dedup_confidence, 'text_match');
-  assert.equal(opportunities[0].member_ids.length, 3);
+  assert.equal(opportunities.length, 3);
+  for (const o of opportunities) {
+    assert.equal(o.dedup_confidence, null);
+    assert.equal(o.possible_duplicates.length, 2);
+  }
 });
 
 test('digest posts with the same title but different content stay separate', () => {
@@ -202,4 +204,25 @@ test('reposts linking different LinkedIn vacancies are not merged', () => {
     tg('https://t.me/frontend_remote/28866', `${REPLIKA} https://www.linkedin.com/jobs/view/4481649999/`),
   ]);
   assert.equal(opportunities.length, 2);
+});
+
+test('verified origin connects mirror with board, preserving path case', () => {
+  const url = 'https://example.org/jobs/AB';
+  const board = v({ platform: 'example', id: '42', url });
+  const mirror = v({ platform: 'mirror', id: '1', url: 'https://mirror.test/1', origin: { url, page_status: 'ok' } });
+  assert.equal(run([mirror, board]).opportunities.length, 1);
+  assert.equal(run([mirror, { ...board, url: url.toLowerCase() }]).opportunities.length, 2);
+  assert.equal(run([board, { ...mirror, origin: { ...mirror.origin, page_status: 'unchecked' } }]).opportunities.length, 2);
+});
+
+test('repeated post comparisons keep the seven-day boundary and do not carry features across runs', () => {
+  const post = (id, day) => v({ platform: 'telegram', company: null, tg_message_link: 'https://t.me/jobs/' + id,
+    published_at: '2026-12-' + day + 'T00:00:00Z', full_description: 'Analyst for an international API platform.' });
+  const cards = [post(1, '01'), post(2, '08'), post(3, '09')];
+  const result = run(cards);
+  assert.equal(result.stats.possible_duplicate_pairs, 2);
+  assert.equal(result.opportunities.length, 3);
+  assert.deepEqual(run([...cards].reverse()), result);
+  cards[1].description = 'An entirely different vacancy in a sports club.';
+  assert.equal(run(cards).stats.possible_duplicate_pairs, 0);
 });

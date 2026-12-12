@@ -8,7 +8,7 @@ function convert(amount, from, to, fx) {
   if (!fx?.rates || !fx.base || !fx.date) return { error: 'fx-rate-unavailable' };
   const toBase = from === fx.base ? 1 : fx.rates[from];
   const fromBase = to === fx.base ? 1 : fx.rates[to];
-  if (!toBase || !fromBase) return { error: 'fx-rate-unavailable' };
+  if (![toBase, fromBase].every(x => Number.isFinite(x) && x > 0) || !Number.isFinite(Date.parse(fx.date))) return { error: 'fx-rate-unavailable' };
   return { amount: (amount * toBase) / fromBase, fx: { date: fx.date, source: fx.source || null } };
 }
 
@@ -23,11 +23,12 @@ function toPeriod(amount, from, to) {
 // Result: { result: 'pass' | 'block' | 'review' | 'skip', reason_code, detail }
 export function checkSalary(salary, profile) {
   const floor = profile.salary_floor;
-  if (floor == null) return { result: 'skip', reason_code: 'no-salary-floor' };
+  if (floor == null && (profile.show_no_salary !== false || salary?.min != null || salary?.max != null)) return { result: 'skip', reason_code: 'no-salary-floor' };
   const showNoSalary = setting(profile, 'show_no_salary') !== false;
   if (!salary || (salary.min == null && salary.max == null)) {
     return showNoSalary ? { result: 'pass', reason_code: 'no-salary-allowed' } : { result: 'block', reason_code: 'no-salary' };
   }
+  if (salary.min != null && salary.max != null && salary.min > salary.max) return { result: 'review', reason_code: 'salary-invalid' };
   const wantCurrency = profile.salary_currency;
   const wantPeriod = profile.salary_period || 'month';
   if (!wantCurrency) return { result: 'review', reason_code: 'profile-currency-missing' };

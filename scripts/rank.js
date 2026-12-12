@@ -1,7 +1,7 @@
 // Ranking after hard filters: fit score (how well the known facts match) and completeness
 // (how much of the weighted picture is known). Unknown is not a misfit; a score is not a hiring probability.
-import { docsOf, quoteVerified } from './filter.js';
-import { termRegex, norm } from './text.js';
+import { quoteVerified, confirmedSkill } from './assessment.js';
+import { norm } from './text.js';
 import { normCompany } from './dedup.js';
 import { setting } from './config.js';
 
@@ -40,18 +40,19 @@ function salaryScore(r) {
 // Skills come only from verified `skill` evidence (quotes found in the text) and the user's confirmed `skills`.
 function skillScores(r, p) {
   const have = p.skills || [];
-  const docs = docsOf(r);
+  const docs = r.snapshots || [r];
   const terms = { required: new Map(), optional: new Map() };
-  for (const d of docs) for (const e of d.evidence) {
-    if (e.criterion !== 'skill' || !terms[e.classification] || !quoteVerified(d, e)) continue;
-    terms[e.classification].set(norm(e.term).toLowerCase(), e.term);
+  for (const e of r.evaluation.evidence || []) {
+    const d = docs.find(s => (s.snapshot_id || s.id) === e.snapshot_id);
+    if (e.criterion !== 'skill' || !d || !terms[e.classification] || !quoteVerified(d, e)) continue;
+    terms[e.classification].set(norm(e.term).toLowerCase(), e);
   }
   const score = kind => {
     const list = [...terms[kind].values()];
     if (!have.length) return { score: null, basis: 'profile skills not confirmed' };
     if (!list.length) return { score: null, basis: `no verified ${kind} skills` };
-    const matched = list.filter(t => have.some(s => termRegex(s).test(norm(t))));
-    return { score: Math.round((matched.length / list.length) * 100) / 100, basis: `${matched.length}/${list.length}: ${list.map(t => (matched.includes(t) ? `+${t}` : `-${t}`)).join(', ')}` };
+    const matched = list.filter(e => confirmedSkill(p, e));
+    return { score: Math.round((matched.length / list.length) * 100) / 100, basis: `${matched.length}/${list.length}: ${list.map(e => (matched.includes(e) ? '+' : '-') + e.term).join(', ')}` };
   };
   return { mandatory_skills: score('required'), desirable_skills: score('optional') };
 }

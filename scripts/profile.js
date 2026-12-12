@@ -42,5 +42,14 @@ export function normalizeProfile(input) {
   const both = (p.user_blockers_global || []).filter(b => tech.has(b.toLowerCase()));
   if (both.length) warnings.push(`blockers in both global and tech lists act as global (block anywhere): ${both.join(', ')}`);
 
-  return { profile: assertValid('profile', p), warnings };
+  assertValid('profile', p);
+  if (p.timezone) new Intl.DateTimeFormat('en', { timeZone: p.timezone });
+  for (const item of p.platforms || []) {
+    if (!(typeof item === 'string' ? item.trim() : item.domains?.[0] || item.name || item.url)) throw new Error('platforms: missing domain or name');
+  }
+  if (Array.isArray(p.work_format) && p.work_format.some(x => !['office', 'hybrid', 'remote'].includes(x))) throw new Error('invalid work_format');
+  for (const key of ['keywords', 'role_aliases', 'threads_queries', 'threads_accounts']) {
+    if (p[key]) p[key] = uniq(p[key].map(s => s.trim()).filter(Boolean));
+  }
+  return { profile: p, warnings };
 }

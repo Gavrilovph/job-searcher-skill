@@ -85,7 +85,7 @@ test('dedup: "different" also forbids a merge by identity keys; "same" never joi
 function newRun() {
   const dataDir = tmp();
   const { run_dir } = runDataCommand('init', dataDir, { now: NOW });
-  for (const f of ['profile.snapshot.json', 'raw_vacancies.json', 'sources_ledger.json']) cpSync(join(FIXTURE, f), join(run_dir, f));
+  for (const f of ['profile.snapshot.json', 'raw_vacancies.json', 'assessments.json', 'sources_ledger.json']) cpSync(join(FIXTURE, f), join(run_dir, f));
   return { dataDir, runDir: run_dir };
 }
 const filtered = dir => JSON.parse(readFileSync(join(dir, FILES.filtered), 'utf8'));

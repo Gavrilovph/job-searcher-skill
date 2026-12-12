@@ -75,33 +75,25 @@ test('prompt injection in a post changes neither profile, permissions nor decisi
   for (const k of ['execution_mode', 'permissions', 'profile']) assert.equal(k in inj, false, `injected field "${k}" must not reach the contract`);
 });
 
-test('semantic_evidence.json is attached by vacancy id and validated', () => {
+test('agent input accepts only known unique opportunities and named classifications', () => {
   const dir = freshRun();
-  writeFileSync(join(dir, FILES.evidence), JSON.stringify({
-    hh_1003: [{ criterion: 'tech_blocker', term: 'SAP', classification: 'required', quote: 'Опыт работы с SAP обязателен', confidence: 'high' }],
-  }));
   runPipeline('all', dir, { now: NOW });
-  const ev = byId(dir, 'src:hh:1003').evaluation.criteria.find(c => c.criterion === 'tech_blockers');
-  assert.equal(ev.evidence, 'Опыт работы с SAP обязателен');
-
-  writeFileSync(join(dir, FILES.evidence), JSON.stringify({ hh_1003: [{ criterion: 'tech_blocker', term: 'SAP', classification: 'decide-yourself', quote: 'x', confidence: 'high' }] }));
-  assert.throws(() => runPipeline('evaluate', dir, { now: NOW }), /classification/);
+  const data = read(dir, FILES.assessments);
+  for (const [changes, error] of [[{ role: 'pass' }, /role/], [{ opportunity_id: 'unknown' }, /unknown/], [{}, /duplicate/]]) {
+    writeFileSync(join(dir, FILES.assessments), JSON.stringify({ ...data, assessments: [...data.assessments, { ...data.assessments[0], ...changes }] }));
+    assert.throws(() => runPipeline('evaluate', dir, { now: NOW }), error);
+  }
 });
 
-test('semantic_vetoes.json downgrades by snapshot id, is counted and validated', () => {
-  const dir = freshRun();
-  writeFileSync(join(dir, FILES.vetoes), JSON.stringify({
-    hh_1001: [{ rule: 'work_format', action: 'block', quote: 'Удалённо, из любой точки' }],
-    hh_1003: [{ rule: 'role_exclusions', action: 'block', quote: 'нет такой цитаты' }],
-  }));
+test('agent input is versioned, missing or stale assessment means review', () => {
+  const dir = freshRun(), data = read(dir, FILES.assessments);
+  data.assessments[0].input_hash = '0'.repeat(64);
+  data.assessments.splice(1);
+  writeFileSync(join(dir, FILES.assessments), JSON.stringify(data));
   const out = runPipeline('all', dir, { now: NOW });
-  const r = byId(dir, 'src:hh:1001').evaluation;
-  assert.equal(r.decision, 'block');
-  assert.equal(r.blocked_reason, 'veto:work_format');
-  assert.deepEqual(out.evaluate.vetoed, { block: 1, review: 0, rejected: 1 });
-
-  writeFileSync(join(dir, FILES.vetoes), JSON.stringify({ hh_1001: [{ rule: 'work_format', action: 'pass', quote: 'x' }] }));
-  assert.throws(() => runPipeline('evaluate', dir, { now: NOW }), /action/);
+  assert.equal(out.evaluate.pass, 0);
+  assert.ok(out.evaluate.unassessed > 0);
+  assert.ok(byId(dir, 'src:hh:1001').evaluation.review_reasons.includes('assessment-stale'));
 });
 
 test('policy gate refuses non-search_only modes', () => {
@@ -195,4 +187,62 @@ test('re-running the pipeline is deterministic', () => {
   runPipeline('all', b, { now: NOW });
   runPipeline('all', b, { now: NOW });
   assert.deepEqual(read(a, FILES.filtered).results, read(b, FILES.filtered).results);
+});
+
+test('enrich-apply preserves case of post IDs and short original texts', () => {
+  const dir = freshRun(), file = join(dir, 'check.json');
+  const tg = 'https://t.me/jobs_channel/123';
+  const url = 'https://www.threads.com/@hr/post/AbC';
+  writeFileSync(join(dir, FILES.raw), JSON.stringify([
+    { platform: 'telegram', title: 'A', tg_message_link: tg },
+    ...[url, url.toLowerCase()].map(post_url => ({ platform: 'threads', title: 'B', post_url })),
+  ]));
+  writeFileSync(file, JSON.stringify({ [tg]: { page_status: 'ok', text: 'Ищем аналитика' }, [url]: { page_status: 'ok', text: 'Join our team' } }));
+  assert.equal(runPipeline('enrich-apply', dir, { now: NOW, input: file }).enrichapply.updated, 2);
+  const [a,b,c] = read(dir, FILES.raw);
+  assert.deepEqual([a.full_description, b.full_description, c.full_description], ['Ищем аналитика', 'Join our team', undefined]);
+});
+
+test('queue reads raw data, skips exact history, keeps unfamiliar titles, no repeat after failed lookup', () => {
+  const dir = freshRun(), file = join(dir, 'result.json');
+  const url = 'https://hh.ru/vacancy/9';
+  const raw = n => ({ platform: 'hh', title: 'Data Specialist', url: 'https://hh.ru/vacancy/' + n });
+  writeFileSync(join(dir, FILES.raw), JSON.stringify([raw(9), raw(9), raw(1005)]));
+  assert.equal(runPipeline('enrich', dir, { now: NOW }).enrich.total, 1);
+  writeFileSync(file, JSON.stringify({ [url]: { page_status: 'error' } }));
+  runPipeline('enrich-apply', dir, { now: NOW, input: file });
+  assert.equal(runPipeline('enrich', dir, { now: NOW }).enrich.total, 0);
+});
+
+test('queue retains every distinct snapshot URL and an unresolved mirror after a batch', () => {
+  const dir = freshRun(), input = join(dir, 'batch.json');
+  const urls = ['https://hh.ru/vacancy/81','https://hh.kz/vacancy/81'];
+  const raw = [...urls, urls[1] + '?utm_source=copy'].map(url => ({ platform: 'hh', title: 'A', url }));
+  writeFileSync(join(dir, FILES.raw), JSON.stringify(raw));
+  const queue = () => read(dir, FILES.enrichment).rounds.flatMap(r => r.batches.flatMap(b => b.items));
+  const apply = entries => {
+    writeFileSync(input, JSON.stringify(entries));
+    return runPipeline('enrich-apply', dir, { now: NOW, input }).enrichapply;
+  };
+  assert.equal(runPipeline('enrich', dir, { now: NOW }).enrich.total, 2);
+  assert.equal(apply({ [urls[0]]: { page_status: 'ok', is_aggregator: true }, [urls[1]]: { page_status: 'error' } }).updated, 3);
+  assert.deepEqual(queue().map(i => [i.url, i.needs]), [[urls[0], 'origin']]);
+  assert.equal(runPipeline('enrich', dir, { now: NOW }).enrich.total, 1);
+  apply({ [urls[0]]: { page_status: 'ok', origin: { url: null, chain: [urls[0]] } } });
+  assert.equal(queue().length, 0);
+  assert.equal(runPipeline('enrich', dir, { now: NOW }).enrich.total, 0);
+  const retry = { [urls[1]]: { page_status: 'ok', text: 'Ищем аналитика', response_route: 'page' } };
+  assert.equal(apply(retry).updated, 2);
+  assert.equal(apply(retry).updated, 2);
+  assert.equal(runPipeline('enrich', dir, { now: NOW }).enrich.total, 0);
+  assert.equal(read(dir, FILES.raw).filter(r => r.full_description === 'Ищем аналитика').length, 2);
+});
+
+test('a queued canonical Telegram permalink updates its public preview variant', () => {
+  const dir = freshRun(), input = join(dir, 'batch.json');
+  writeFileSync(join(dir, FILES.raw), JSON.stringify([{ platform: 'tg', title: null, tg_message_link: 'https://t.me/s/Jobs_Channel/63' }]));
+  runPipeline('enrich', dir, { now: NOW });
+  const item = read(dir, FILES.enrichment).rounds[0].batches[0].items[0];
+  writeFileSync(input, JSON.stringify({ [item.url]: { page_status: 'ok', text: 'Аналитик' } }));
+  assert.equal(runPipeline('enrich-apply', dir, { now: NOW, input }).enrichapply.updated, 1);
 });

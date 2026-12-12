@@ -1,6 +1,6 @@
 {
   "name": "job-searcher-skill",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "Cursor skill for personal job search: deterministic core for normalization, dedup, freshness, filtering and the report",
   "license": "MIT",
   "author": "Vladimir Gavrilov <v@gavrilov-dev.ru>",
@@ -10,6 +10,7 @@
     "node": ">=20"
   },
   "scripts": {
+    "benchmark": "node tests/benchmark.js",
     "test": "node --test \"tests/**/*.test.js\""
   }
 }
