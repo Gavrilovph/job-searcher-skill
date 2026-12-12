@@ -2,7 +2,7 @@
   "schema_version": 1,
   "platforms": [
     {
-      "source_id": "hh", "name": "hh.ru", "url": "https://hh.ru", "kind": "platform",
+      "source_id": "hh", "aliases": ["headhunter", "api.hh.ru"], "name": "hh.ru", "url": "https://hh.ru", "kind": "platform",
       "domains": ["hh.ru", "hh.kz", "hh.uz", "hh.ge", "hh.am", "cy.hh.ru", "rabota.by", "hh1.az"],
       "regions": ["RU", "KZ", "UZ", "GE", "AM", "CY", "BY", "AZ"],
       "public_search": true, "login": "optional", "access": ["api", "browser", "webfetch"],
@@ -13,7 +13,7 @@
       "notes": "country domains share one vacancy id space", "last_verified": null
     },
     {
-      "source_id": "habr", "name": "Хабр Карьера", "url": "https://career.habr.com", "kind": "platform",
+      "source_id": "habr", "aliases": ["habr career"], "name": "Хабр Карьера", "url": "https://career.habr.com", "kind": "platform",
       "domains": ["career.habr.com"], "regions": ["RU"],
       "public_search": true, "login": "optional", "access": ["browser", "webfetch"],
       "pagination": "?page=N (1-based)", "date_sort": null, "dates_on_list": null, "rate_limit": null,
@@ -69,7 +69,7 @@
       "notes": "modes/threads.md", "last_verified": null
     },
     {
-      "source_id": "telegram", "name": "Telegram (public channels)", "url": "https://t.me", "kind": "telegram",
+      "source_id": "telegram", "aliases": ["tg"], "name": "Telegram (public channels)", "url": "https://t.me", "kind": "telegram",
       "domains": ["t.me"], "regions": [],
       "public_search": true, "login": "none", "access": ["browser", "webfetch"],
       "pagination": "https://t.me/s/<channel>?before=<message_id>", "date_sort": "newest first by message id", "dates_on_list": true, "rate_limit": null,

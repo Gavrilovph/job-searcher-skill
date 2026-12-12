@@ -22,7 +22,7 @@ const isTemplateDescription = s => {
 // With a profile, a mirror's template description counts as missing.
 export const docsOf = (o, p) => {
   const aggregators = p ? aggregatorSources(p) : new Set();
-  const descriptionOf = s => (s.description == null || (p && isMirror(s, aggregators) && isTemplateDescription(s)) ? null : norm(s.description));
+  const descriptionOf = s => (s.description == null || (p && !s.description_from_origin && isMirror(s, aggregators) && isTemplateDescription(s)) ? null : norm(s.description));
   return (o.snapshots?.length ? o.snapshots : [o]).map(s => ({ id: s.id, title: norm(s.title), description: descriptionOf(s), snippet: s.description_snippet == null ? null : norm(s.description_snippet), evidence: s.semantic_evidence || [] }));
 };
 
@@ -274,11 +274,21 @@ function techBlockers(o, p, docs) {
     if (ev.some(e => !e.verified)) ambiguous.push({ term: t, reason: 'evidence-quote-not-found' });
     const req = usable.find(e => e.classification === 'required');
     if (req && req.confidence !== 'low') return res('tech_blockers', 'block', 'blocker-tech:' + t, { evidence: req.quote, source_id: req.source_id });
-    if (req || usable.some(e => ['ambiguous', 'unknown'].includes(e.classification))) { ambiguous.push({ term: t, reason: 'semantic-ambiguous' }); continue; }
-    if (usable.length) continue;
+    if (req || usable.some(e => ['ambiguous', 'unknown'].includes(e.classification))) ambiguous.push({ term: t, reason: 'semantic-ambiguous' });
 
     const hits = findTerm(docs, t);
-    const classes = hits.map(h => ({ h, c: classifyOccurrence(h) }));
+    const classes = hits.map(h => {
+      const c = classifyOccurrence(h);
+      // An annotation covers only this occurrence. Explicit requirements always win.
+      if (h.field === 'title' || (c === 'required' && REQUIRED_MARKERS.test(context(h).sentence))) return { h, c };
+      const note = usable.find(e => {
+        if (e.source_id !== h.doc.id || !['negated', 'context', 'optional'].includes(e.classification)) return false;
+        const q = norm(e.quote);
+        const start = h.text.indexOf(q);
+        return start >= 0 && h.text.lastIndexOf(q) === start && start <= h.index && h.index + h.match.length <= start + q.length;
+      });
+      return { h, c: note ? note.classification : c };
+    });
     const required = classes.find(x => x.c === 'required');
     if (required) return res('tech_blockers', 'block', 'blocker-tech:' + t, { evidence: quote(required.h.text, required.h.index, required.h.match.length), source_id: required.h.doc.id });
     const amb = classes.find(x => x.c === 'ambiguous');
@@ -310,7 +320,8 @@ function freshness(o, p, now) {
   const extra = { evidence: f.reasons.join('; '), detail: f };
   if (f.availability_status === 'closed') return res('freshness', 'block', 'freshness-closed', extra);
   for (const s of o.snapshots?.length ? o.snapshots : [o]) {
-    const closed = s.origin?.closed_signal ? s.origin.evidence || s.origin.url : closedMarker(s.description || '');
+    const closed = s.availability?.closed_signal || s.origin?.closed_signal
+      ? s.origin?.evidence || s.origin?.url || s.url || 'closed' : closedMarker(s.description || '');
     if (closed) return res('freshness', 'block', 'freshness-closed', { ...extra, evidence: closed, source_id: s.id });
   }
   if (f.age_status === 'stale') return res('freshness', 'block', 'freshness-stale', extra);
@@ -505,6 +516,10 @@ export function evaluate(o, p, now = new Date(), vetoes = []) {
     globalBlockers(o, p, docs), techBlockers(o, p, docs), freshness(o, p, now), history(o),
     workPermit(o, p, docs), english(o, p, docs), language(o, p, docs),
   ];
+  if (!docs.some(d => d.description?.trim())) {
+    const c = criteria.find(x => x.criterion === 'tech_blockers');
+    if (c.result !== 'block') Object.assign(c, res('tech_blockers', 'review', 'description-missing', { complete: false }));
+  }
   const blocks = criteria.filter(c => c.result === 'block');
   const reviews = criteria.filter(c => c.result === 'review' || !c.complete);
   const { applied, rejected } = checkVetoes(docs, p, vetoes);

@@ -196,3 +196,17 @@ test('re-running the pipeline is deterministic', () => {
   runPipeline('all', b, { now: NOW });
   assert.deepEqual(read(a, FILES.filtered).results, read(b, FILES.filtered).results);
 });
+
+test('enrich-apply preserves case of post IDs and short original texts', () => {
+  const dir = freshRun(), file = join(dir, 'check.json');
+  const tg = 'https://t.me/jobs_channel/123';
+  const url = 'https://www.threads.com/@hr/post/AbC';
+  writeFileSync(join(dir, FILES.raw), JSON.stringify([
+    { platform: 'telegram', title: 'A', tg_message_link: tg },
+    ...[url, url.toLowerCase()].map(post_url => ({ platform: 'threads', title: 'B', post_url })),
+  ]));
+  writeFileSync(file, JSON.stringify({ [tg]: { page_status: 'ok', text: 'Ищем аналитика' }, [url]: { page_status: 'ok', text: 'Join our team' } }));
+  assert.equal(runPipeline('enrich-apply', dir, { now: NOW, input: file }).enrichapply.updated, 2);
+  const [a,b,c] = read(dir, FILES.raw);
+  assert.deepEqual([a.full_description, b.full_description, c.full_description], ['Ищем аналитика', 'Join our team', undefined]);
+});

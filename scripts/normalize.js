@@ -1,17 +1,19 @@
 import { assertValid, validate, loadSchema } from './validate.js';
 
-// HH country sites share one vacancy database, so their numeric IDs form one namespace.
-const SOURCE_ALIASES = {
-  hh: ['hh', 'hh.ru', 'headhunter', 'api.hh.ru', 'hh.kz', 'hh.uz', 'hh.ge', 'hh.am', 'cy.hh.ru', 'rabota.by', 'hh1.az'],
-  habr: ['habr', 'career.habr.com', 'habr career'],
-  getmatch: ['getmatch', 'getmatch.ru'],
-  geekjob: ['geekjob', 'geekjob.ru'],
-  hirify: ['hirify', 'hirify.me'],
-  linkedin: ['linkedin', 'linkedin.com', 'www.linkedin.com'],
-  telegram: ['telegram', 'tg', 't.me'],
-  threads: ['threads', 'threads.com', 'threads.net', 'www.threads.com'],
-};
-const ALIAS_INDEX = new Map(Object.entries(SOURCE_ALIASES).flatMap(([id, list]) => list.map(a => [a, id])));
+import { PLATFORMS } from './config.js';
+
+const ALIAS_INDEX = new Map(PLATFORMS.flatMap(p =>
+  [p.source_id, p.name, ...p.domains, ...(p.aliases || [])].map(a => [a.toLowerCase(), p.source_id])));
+
+export function safeUrl(value) {
+  if (typeof value !== 'string' || !/^https:\/\//i.test(value) || /[\s\x00-\x1f<>\\]/.test(value)) return null;
+  try {
+    const u = new URL(value);
+    return !u.username && !u.password ? u.href : null;
+  } catch { return null; }
+}
+
+export const pageUrl = r => safeUrl(r.url) || safeUrl(r.post_url) || safeUrl(r.tg_message_link);
 
 export function sourceIdOf(platform) {
   const p = String(platform || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '');
@@ -20,8 +22,8 @@ export function sourceIdOf(platform) {
 
 export const sourceKindOf = sourceId => (sourceId === 'telegram' ? 'telegram' : sourceId === 'threads' ? 'threads' : 'platform');
 
-const TG_POST = /(?:^|\/\/)(?:www\.)?t\.me\/(?:s\/)?([A-Za-z0-9_]{3,})\/(\d+)/;
-const THREADS_POST = /threads\.(?:com|net)\/@([^/]+)\/post\/([A-Za-z0-9_-]+)/;
+const TG_POST = /^https:\/\/(?:www\.)?t\.me\/(?:s\/)?([A-Za-z0-9_]{3,})\/(\d+)\/?(?:[?#].*)?$/i;
+const THREADS_POST = /^https:\/\/(?:www\.)?threads\.(?:com|net)\/@([^/]+)\/post\/([A-Za-z0-9_-]+)/;
 const HH_VACANCY = /\/vacancy\/(\d+)/;
 
 export function parseTelegramLink(link) {
@@ -30,7 +32,6 @@ export function parseTelegramLink(link) {
 }
 
 function deriveSourceVacancyId(raw, sourceId) {
-  if (raw.source_vacancy_id != null && String(raw.source_vacancy_id).trim()) return String(raw.source_vacancy_id).trim();
   if (sourceId === 'telegram') {
     const tg = parseTelegramLink(raw.tg_message_link) || parseTelegramLink(raw.url);
     return tg ? `${tg.channel}/${tg.message_id}` : null;
@@ -39,6 +40,7 @@ function deriveSourceVacancyId(raw, sourceId) {
     const m = THREADS_POST.exec(raw.post_url || raw.url || '');
     return m ? m[2] : null;
   }
+  if (raw.source_vacancy_id != null && String(raw.source_vacancy_id).trim()) return String(raw.source_vacancy_id).trim();
   if (sourceId === 'hh') {
     const m = HH_VACANCY.exec(raw.url || '');
     if (m) return m[1];
@@ -56,7 +58,7 @@ function deriveSourceVacancyId(raw, sourceId) {
 function toIso(value, field, issues) {
   if (value === undefined || value === null || value === '') return null;
   const ms = typeof value === 'number' ? (value < 1e12 ? value * 1000 : value) : Date.parse(value);
-  if (Number.isNaN(ms)) { issues.push({ field, value: String(value), issue: 'unparseable' }); return null; }
+  if (!Number.isFinite(new Date(ms).getTime())) { issues.push({ field, value: String(value), issue: 'unparseable' }); return null; }
   return new Date(ms).toISOString();
 }
 
@@ -72,6 +74,7 @@ const normPeriod = p => (p ? PERIOD[String(p).trim().toLowerCase()] || null : nu
 
 function normWorkFormat(f) {
   const s = String(f || '').toLowerCase();
+  if (/remote|удал[её]н/.test(s) && /office|офис|on-?site|hybrid|гибрид/.test(s)) return 'unknown';
   if (/remote|удал[её]н/.test(s)) return 'remote';
   if (/hybrid|гибрид/.test(s)) return 'hybrid';
   if (/office|офис|on-?site/.test(s)) return 'office';
@@ -98,7 +101,7 @@ function seniorityFromSnippet(snippet) {
 function normOrigin(origin, issues) {
   if (!origin) return null;
   return {
-    url: origin.url ?? null,
+    url: safeUrl(origin.url),
     chain: origin.chain || [],
     page_status: origin.page_status || 'unchecked',
     closed_signal: origin.closed === true ? true : null,
@@ -133,7 +136,11 @@ export function normalizeVacancy(raw, { now = new Date(), index = 0 } = {}) {
   const source_posted_at = toIso(raw.source_posted_at, 'source_posted_at', date_issues) ?? (is_repost ? posted : null);
 
   const hasSalary = raw.salary_min != null || raw.salary_max != null;
-  const description = raw.full_description ?? null;
+  const description = raw.full_description?.trim() || null;
+  const tg = parseTelegramLink(raw.tg_message_link) || parseTelegramLink(raw.url);
+  for (const url of [raw.url, raw.post_url, raw.tg_message_link, raw.origin?.url, ...(raw.origin?.chain || [])]) {
+    if (url && !safeUrl(url)) throw new NormalizationError(index, 'invalid HTTPS link');
+  }
 
   const vacancy = {
     schema_version: 1,
@@ -145,10 +152,11 @@ export function normalizeVacancy(raw, { now = new Date(), index = 0 } = {}) {
     platform: String(raw.platform),
     title: (raw.title || '').replace(/\s+/g, ' ').trim(),
     company: raw.company ? String(raw.company).trim() : null,
-    url: raw.url || null,
-    post_url: raw.post_url || null,
-    tg_message_link: raw.tg_message_link || null,
-    source_channel: raw.source_channel || parseTelegramLink(raw.tg_message_link)?.channel || null,
+    url: safeUrl(raw.url),
+    post_url: safeUrl(raw.post_url),
+    tg_message_link: tg ? 'https://t.me/' + tg.channel + '/' + tg.message_id : null,
+    response_route: raw.response_route || null,
+    source_channel: raw.source_channel || tg?.channel || null,
     is_repost,
     location: raw.location || null,
     countries: raw.countries || [],
@@ -161,6 +169,7 @@ export function normalizeVacancy(raw, { now = new Date(), index = 0 } = {}) {
       gross: raw.salary_gross ?? null,
     } : null,
     description,
+    description_from_origin: raw.description_from_origin === true,
     description_snippet: raw.description_snippet ?? (description ? description.slice(0, 400) : null),
     published_at,
     source_posted_at,

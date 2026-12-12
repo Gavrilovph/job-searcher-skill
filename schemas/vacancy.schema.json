@@ -15,6 +15,8 @@
     "company": { "type": ["string", "null"] },
     "url": { "type": ["string", "null"] },
     "post_url": { "type": ["string", "null"] },
+    "description_from_origin": { "type": "boolean" },
+    "response_route": { "enum": ["page", "contact", "unknown", null] },
     "tg_message_link": { "type": ["string", "null"] },
     "source_channel": { "type": ["string", "null"] },
     "is_repost": { "type": "boolean" },

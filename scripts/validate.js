@@ -31,6 +31,7 @@ export function validate(schema, value, root = schema, path = '$') {
     if (schema.format === 'date-time' && (!ISO_DATE_TIME.test(value) || isNaN(Date.parse(value)))) err('not an ISO-8601 date-time');
   }
   if (typeof value === 'number') {
+    if (!Number.isFinite(value)) err('must be finite');
     if (schema.minimum !== undefined && value < schema.minimum) err(`less than ${schema.minimum}`);
     if (schema.maximum !== undefined && value > schema.maximum) err(`greater than ${schema.maximum}`);
   }
@@ -40,10 +41,10 @@ export function validate(schema, value, root = schema, path = '$') {
     if (schema.items) value.forEach((item, i) => errors.push(...validate(schema.items, item, root, `${path}[${i}]`)));
   }
   if (typeOf(value) === 'object') {
-    for (const key of schema.required || []) if (!(key in value)) err(`missing required "${key}"`);
+    for (const key of schema.required || []) if (!Object.hasOwn(value, key)) err(`missing required "${key}"`);
     const props = schema.properties || {};
     for (const [key, v] of Object.entries(value)) {
-      if (props[key]) errors.push(...validate(props[key], v, root, `${path}.${key}`));
+      if (Object.hasOwn(props, key)) errors.push(...validate(props[key], v, root, `${path}.${key}`));
       else if (schema.additionalProperties === false) errors.push({ path: `${path}.${key}`, message: 'unexpected property' });
     }
   }

@@ -28,3 +28,10 @@ test('no salary: show_no_salary false blocks, default passes', () => {
   assert.equal(checkSalary(null, { ...P, show_no_salary: false }).reason_code, 'no-salary');
   assert.equal(checkSalary(null, P).result, 'pass');
 });
+
+test('invalid ranges and negative FX cannot reject or accept a salary', () => {
+  assert.equal(checkSalary(S(400000, 200000), P).result, 'review');
+  const profile = { ...P, fx_rates: { base: 'RUB', date: '2026-12-10', rates: { USD: -20 } } };
+  assert.equal(checkSalary(S(100, 200, 'USD'), profile).result, 'review');
+  assert.equal(checkSalary(null, { show_no_salary: false }).result, 'block');
+});

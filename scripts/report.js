@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { assertValid } from './validate.js';
-import { setting } from './config.js';
+import { setting, STATUS_RU } from './config.js';
 import { AGE_LABELS_RU, AVAILABILITY_LABELS_RU } from './freshness.js';
 import { stripTracking } from './dedup.js';
 
@@ -26,7 +26,7 @@ const LABELS = {
   'freshness-stale': 'устарела', 'freshness-closed': 'закрыта', 'already-applied': 'уже откликались', 'dismissed-by-user': 'скрыта пользователем',
   'role-inferred-from-text': 'роль указана только в тексте', 'role-unknown-no-title': 'нет заголовка',
   eligible_countries_unknown: 'страны найма не указаны', 'format-not-stated': 'формат работы не указан', 'format-ambiguous': 'формат работы неоднозначен',
-  'salary-range-overlaps-floor': 'вилка пересекает порог', 'salary-open-range': 'вилка без нижней границы',
+  'salary-invalid': 'некорректная вилка зарплаты', 'salary-range-overlaps-floor': 'вилка пересекает порог', 'salary-open-range': 'вилка без нижней границы',
   'pay-period-unknown': 'период оплаты не указан', 'pay-period-not-comparable': 'оплата не помесячная',
   'salary-currency-unknown': 'валюта не указана', 'fx-rate-unavailable': 'нет курса валюты', 'tax-basis-differs': 'gross/net отличается',
   'profile-currency-missing': 'в профиле нет валюты', 'global-blocker-negated': 'блокер упомянут с отрицанием',
@@ -50,15 +50,14 @@ const reasonOf = (r, code) => {
   return v ? `${labelOf(code)} — «${v.quote}»` : labelOf(code);
 };
 
-const STATUS_RU = { checked: 'проверен', partial: 'проверен частично', unavailable: 'недоступен', unsupported: 'не поддерживает нужный поиск', not_checked: 'не проверен', not_scheduled: 'не по расписанию' };
 
 const cell = s => String(s ?? '—').replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim() || '—';
 const link = (text, url) => (url ? `[${cell(text).replace(/[[\]]/g, '\\$&')}](${url})` : cell(text));
 const table = (head, rows) => (rows.length ? [`| ${head.join(' | ')} |`, `|${head.map(() => '---').join('|')}|`, ...rows.map(r => `| ${r.join(' | ')} |`)].join('\n') : null);
 
 const linkOf = r => {
-  const url = r.origin?.url && r.origin.page_status === 'ok' ? r.origin.url
-    : r.source_kind === 'telegram' ? r.tg_message_link : r.source_kind === 'threads' ? r.post_url || r.url : r.url || r.post_url || r.tg_message_link;
+  const url = r.source_kind === 'telegram' ? r.tg_message_link : r.origin?.url && r.origin.page_status === 'ok' ? r.origin.url
+    : r.source_kind === 'threads' ? r.post_url || r.url : r.url || r.post_url || r.tg_message_link;
   return url ? stripTracking(url) : null;
 };
 const PLATFORM_NAMES = { hh: 'hh.ru', threads: 'Threads', telegram: 'Telegram', linkedin: 'LinkedIn', habr: 'Хабр Карьера', getmatch: 'GetMatch', geekjob: 'GeekJob', hirify: 'Hirify' };
@@ -79,6 +78,7 @@ function howToApply(r, letterNo) {
   const parts = [];
   const contacts = (r.contacts || []).map(c => (typeof c === 'string' ? c : c.value || c.handle)).filter(Boolean);
   if (contacts.length) parts.push(cell(`контакт: ${contacts.join(', ')}`));
+  if (r.source_kind === 'telegram' && r.origin?.url && r.origin.page_status === 'ok' && !r.origin.closed_signal) parts.push(link('первоисточник', stripTracking(r.origin.url)));
   if (letterNo) parts.push(`[письмо ↓${letterNo}](#${letterAnchor(letterNo)})`);
   if (r.seen_before) parts.push(cell('👁 уже встречалась'));
   if (r.evaluation.decision === 'needs_review') parts.push(cell(`⚠️ проверить: ${r.evaluation.review_reasons.map(c => reasonOf(r, c)).join('; ')}`));

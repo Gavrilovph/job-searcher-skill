@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { readJson } from './storage.js';
 import { runsDir, statePath } from './state.js';
 
-const STATUS_RU = { checked: 'проверен', partial: 'проверен частично', unavailable: 'недоступен', unsupported: 'не поддерживает нужный поиск', not_checked: 'не проверен', not_scheduled: 'не по расписанию' };
+import { STATUS_RU } from './config.js';
 const count = (list, key) => list.reduce((acc, x) => ({ ...acc, [key(x)]: (acc[key(x)] || 0) + 1 }), {});
 
 // Attribution: an opportunity counts once, for its representative source; other sources it was

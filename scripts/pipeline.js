@@ -8,8 +8,8 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadPermissions, isAllowed, EXTERNAL_ACTIONS } from './permissions.js';
 import { normalizeProfile } from './profile.js';
-import { normalizeBatch } from './normalize.js';
-import { dedupVacancies, historyFromProfile } from './dedup.js';
+import { normalizeBatch, pageUrl, safeUrl } from './normalize.js';
+import { normUrl, dedupVacancies, historyFromProfile } from './dedup.js';
 import { evaluate } from './filter.js';
 import { assertValid, validate, loadSchema } from './validate.js';
 import { generateReport } from './report.js';
@@ -71,7 +71,14 @@ export function stepPlan(dir, { now, profile }) {
 
 // Plain JSON or a saved browser_cdp Runtime.evaluate result ({result: {value}}, value may be a JSON string).
 function readPart(path) {
-  let data = JSON.parse(readFileSync(path, 'utf8').split('\n\n')[0]);
+  const text = readFileSync(path, 'utf8');
+  let data;
+  try { data = JSON.parse(text); }
+  catch (e) {
+    const wrapper = JSON.parse(text.split(/\r?\n\r?\n/)[0]);
+    if (!wrapper?.result) throw e;
+    data = wrapper;
+  }
   if (data.result && 'value' in data.result) data = data.result.value;
   return typeof data === 'string' ? JSON.parse(data) : data;
 }
@@ -84,6 +91,7 @@ export function stepCollect(dir) {
   for (const name of readdirSync(partsDir).filter(n => n.endsWith('.json')).sort()) {
     const data = readPart(join(partsDir, name));
     const records = Array.isArray(data) ? data : data.items;
+    if (!Array.isArray(records)) throw new Error(name + ': expected a vacancy array');
     const errors = records.flatMap((r, i) => validate(schema, r, schema, `${name}[${i}]`));
     if (errors.length) throw new Error(`${FILES.parts}/${name}: ${errors.slice(0, 5).map(e => `${e.path} ${e.message}`).join('; ')}`);
     files[name.replace(/\.json$/, '')] = records.length;
@@ -93,8 +101,10 @@ export function stepCollect(dir) {
   return { files, total: raw.length };
 }
 
-const MIN_DESCRIPTION_LENGTH = 200;
-const urlKey = u => u.replace(/\/+$/, '').toLowerCase();
+const urlKey = u => {
+  if (!safeUrl(u)) throw new Error('invalid HTTPS URL');
+  return 'https://' + normUrl(u);
+};
 
 // The page text decides closure too: an archived page is short and never becomes a description.
 const closedOf = e => e.closed === true || !!closedMarker(e.text || '');
@@ -112,17 +122,22 @@ export function stepEnrichApply(dir, { now, input }) {
   const matched = new Set();
   let updated = 0;
   for (const r of raw) {
-    const key = r.url && urlKey(r.url);
+    const key = pageUrl(r) && urlKey(pageUrl(r));
     const e = key && byUrl.get(key);
     if (!e) continue;
     r.page_status = e.page_status;
     r.verified_at = now.toISOString();
-    if (e.text && e.text.length > MIN_DESCRIPTION_LENGTH) r.full_description = e.text;
+    if (!e.origin && e.text?.trim() && e.page_status === 'ok' && !closedOf(e)) r.full_description = e.text.trim();
+    if (e.response_route) r.response_route = e.response_route;
+    if (e.contacts) r.contacts = e.contacts;
     if (closedOf(e)) r.closed = true;
     if (e.is_aggregator) r.is_aggregator = true;
     if (e.origin) {
       r.origin = originOf(e.origin, now);
-      if (e.origin.text && e.origin.text.length > MIN_DESCRIPTION_LENGTH) r.full_description = e.origin.text;
+      if (e.origin.text?.trim() && r.origin.page_status === 'ok' && !r.origin.closed) {
+        r.full_description = e.origin.text.trim();
+        r.description_from_origin = true;
+      }
     }
     assertValid('raw-vacancy', r);
     matched.add(key);
