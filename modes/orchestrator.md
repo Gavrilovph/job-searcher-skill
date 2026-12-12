@@ -26,7 +26,7 @@ node "$P" collect "$R"
 node "$P" enrich "$R"
 ```
 
-Process `enrichment_queue.json` round by round. Save a batch result under `parts/tmp/` then run `node "$P" enrich-apply "$R" "$R/parts/tmp/<batch>.json"`. Inspect unmatched links and remaining count. The CLI removes processed tasks from the queue. Resume a partial batch from the remaining tasks. For a newly identified mirror, resolve the original during that visit. Record unavailable pages explicitly. Regenerate the queue with `enrich` if interrupted during a write.
+Process `enrichment_queue.json` round by round. Save a batch result under `parts/tmp/` then run `node "$P" enrich-apply "$R" "$R/parts/tmp/<batch>.json"`. Inspect unmatched links and remaining count. Each distinct snapshot URL may need a check. A newly identified mirror stays queued for its origin until you supply the origin or document the failed lookup with `origin: { "url": null, "chain": [...] }`. Record unavailable pages explicitly. Regenerate the queue with `enrich` if interrupted during a write.
 
 ```sh
 node "$P" normalize "$R"

@@ -8,9 +8,9 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadPermissions, isAllowed, EXTERNAL_ACTIONS } from './permissions.js';
 import { normalizeProfile } from './profile.js';
-import { normalizeBatch, pageUrl, safeUrl } from './normalize.js';
+import { normalizeBatch, pageUrl, safeUrl, sourceIdOf } from './normalize.js';
 import { normUrl, dedupVacancies, historyFromProfile } from './dedup.js';
-import { evaluate, precheck } from './filter.js';
+import { evaluate, precheck, originGap } from './filter.js';
 import { assertValid, validate, loadSchema } from './validate.js';
 import { generateReport } from './report.js';
 import { atomicWrite, readJson as readJsonPath, writeJson as writeJsonPath, readJsonl, replaceRunRecords, sha256, releaseLock, withRunGuard } from './storage.js';
@@ -121,10 +121,10 @@ function originOf(e, now) {
 
 // Phase B results { "<url>": { page_status, closed, text, is_aggregator?, origin? } } -> the matching raw records.
 // origin = { url, chain, page_status, closed, evidence, text } of the primary source behind an aggregator card or repost.
-export function stepEnrichApply(dir, { now, input }) {
+export function stepEnrichApply(dir, { now, input, profile }) {
   const byUrl = new Map(Object.entries(readPart(input)).map(([u, e]) => [urlKey(u), e]));
   const raw = readJson(dir, FILES.raw);
-  const matched = new Set();
+  const matched = new Set(), pendingOrigin = new Set();
   let updated = 0;
   for (const r of raw) {
     const key = pageUrl(r) && urlKey(pageUrl(r));
@@ -140,13 +140,17 @@ export function stepEnrichApply(dir, { now, input }) {
     if (closedOf(e)) r.closed = true;
     if (e.is_aggregator) r.is_aggregator = true;
     if (e.origin) {
+      if (e.origin.url != null && !safeUrl(e.origin.url)) throw new Error('invalid HTTPS origin URL');
       r.origin = originOf(e.origin, now);
+      r.description_from_origin = false;
       if (e.origin.text?.trim() && r.origin.page_status === 'ok' && !r.origin.closed) {
         r.full_description = e.origin.text.trim();
         r.description_from_origin = true;
       }
     }
     assertValid('raw-vacancy', r);
+    if (!r.closed && e.page_status === 'ok' && (!r.origin || (r.origin.url && r.origin.page_status === 'unchecked')) &&
+        originGap({ ...r, source_id: sourceIdOf(r.platform) }, profile)) pendingOrigin.add(key);
     matched.add(key);
     updated++;
   }
@@ -154,7 +158,11 @@ export function stepEnrichApply(dir, { now, input }) {
   if (existsSync(join(dir, FILES.enrichment))) {
     const queue = readJson(dir, FILES.enrichment);
     for (const round of queue.rounds) {
-      for (const batch of round.batches) batch.items = batch.items.filter(i => !matched.has(urlKey(i.url)));
+      for (const batch of round.batches) batch.items = batch.items.filter(item => {
+        const key = urlKey(item.url);
+        if (pendingOrigin.has(key)) item.needs = 'origin';
+        return !matched.has(key) || pendingOrigin.has(key);
+      });
       round.batches = round.batches.filter(b => b.items.length);
     }
     queue.rounds = queue.rounds.filter(r => r.batches.length);
@@ -404,7 +412,7 @@ function closeCollect(dir, now) {
     if (s.plan_sha256 && (s.profile_sha256 !== profileHash || s.plan_sha256 !== digest(dir, FILES.plan))) throw new Error('stale run: redo plan');
     s.profile_sha256 = profileHash;
     s.raw_sha256 = digest(dir, FILES.raw);
-    if (s.phases.enrich?.status === 'in_progress' && optional(dir, FILES.enrichment, {}).total > 0) throw new Error('enrichment queue is not empty');
+    if (s.phases.enrich?.status === 'in_progress' && optional(dir, FILES.enrichment, {}).total !== 0) throw new Error('enrichment queue is missing or not empty');
     s.phases.enrich = { ...s.phases.enrich, status: 'completed', finished_at: now.toISOString() };
     s.phases.collect = { ...s.phases.collect, status: ledgerOk ? 'completed' : 'partial', finished_at: now.toISOString(), counts: { raw, ledger: ledgerOk } };
   }, now);
@@ -424,7 +432,8 @@ export function runPipeline(command, dir, { now = new Date(), permissions, repor
   const policy = policyOf(permissions);
   const { profile, warnings } = state?.phases.finish.status === 'completed' ? { warnings: [] } : loadProfile(dir);
   if (state && ['plan', 'collect'].includes(command)) startPhase(dir, 'collect', now);
-  if (state && command === 'enrich-apply' && !existsSync(join(dir, FILES.enrichment))) throw new Error('run enrich first');
+  if (state && command === 'enrich-apply' && (state.phases.enrich.status === 'pending' ||
+      !existsSync(join(dir, FILES.enrichment)))) throw new Error('run enrich first');
   if (state && ['enrich', 'enrich-apply'].includes(command)) startPhase(dir, 'enrich', now);
   if (RUN_STEPS[command][0] === stepNormalize) {
     if (state && !state.plan_sha256) stepPlan(dir, { profile, now: new Date(state.created_at) });

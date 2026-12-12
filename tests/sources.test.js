@@ -152,3 +152,30 @@ test('closed verification in cache supplies its verdict and cannot replace a new
   assert.equal(v.availability.closed_signal, true);
   assert.equal(fresh.availability.closed_signal, null);
 });
+
+test('only successful queries advance on partial sources and compatible watermarks never regress', () => {
+  const profile = { ...P, telegram_channels: ['one', 'two'] };
+  const tg = s => scanPlan(profile, s, NOW).find(p => p.source_id === 'telegram');
+  const save = (s, status, watermark) => applyLedger(s, ledger([
+    { source_id: 'telegram', name: 'Telegram', status, queries: [
+      { key: 'one', status: 'checked', watermark }, { key: 'two', status: 'partial', cursor: 99 },
+    ] },
+  ]), [tg(s)], profile, NOW).sources;
+  for (const [prior, lower] of [[100, 98], ['9223372036854775809', '9223372036854775808'], [day(2), day(3)]]) {
+    const s = save(save(emptySources(), 'partial', prior), 'partial', lower);
+    assert.equal(s.sources.telegram.last_successful_scan_at, null);
+    assert.deepEqual(tg(s).queries.map(q => [q.watermark, q.cursor]), [[prior, null], [null, 99]]);
+    assert.equal(tg(save(s, 'unavailable', 999)).queries[0].watermark, prior);
+    for (const change of [{ salary_gross: true }, { english_level: 'B2' }, { work_permit_countries: ['AM'] }, { telegram_overlap_posts: 30 }]) {
+      const [one, two] = scanPlan({ ...profile, ...change }, s, NOW).find(p => p.source_id === 'telegram').queries;
+      assert.deepEqual([one.mode, one.watermark, two.cursor], ['full_rescan', null, null]);
+    }
+  }
+});
+
+test('a newly selected channel does not change other windows and stale discovery dates do not override the journal', () => {
+  const s = { ...emptySources(), sources: { hh: entry(), discovery: entry() } };
+  const plan = scanPlan({ ...P, telegram_channels: ['old', 'new'], last_full_discovery_date: day(15) }, s, NOW);
+  assert.equal(plan.find(p => p.source_id === 'hh').mode, 'incremental');
+  assert.equal(plan.at(-1).mode, 'not_scheduled');
+});

@@ -13,7 +13,12 @@ export function safeUrl(value) {
   } catch { return null; }
 }
 
-export const pageUrl = r => safeUrl(r.url) || safeUrl(r.post_url) || safeUrl(r.tg_message_link);
+export function pageUrl(r) {
+  const url = safeUrl(r.url) || safeUrl(r.post_url);
+  if (url) return url;
+  const post = parseTelegramLink(r.tg_message_link);
+  return post ? 'https://t.me/' + post.channel + '/' + post.message_id : safeUrl(r.tg_message_link);
+}
 export const verifiedContact = c => typeof c?.type === 'string' && c.type.trim() &&
   typeof c.value === 'string' && c.value.trim() && !!safeUrl(c.source_url);
 export const hasContact = r => r.contacts?.some(verifiedContact);

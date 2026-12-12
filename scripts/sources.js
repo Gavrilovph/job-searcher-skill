@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { loadSchema, validate, ValidationError } from './validate.js';
 import { readJson, writeJson, sha256 } from './storage.js';
 import { setting } from './config.js';
-import { sourceIdOf, sourceKindOf, pageUrl } from './normalize.js';
+import { sourceIdOf, sourceKindOf, pageUrl, hasContact } from './normalize.js';
 import { docsOf, originGap } from './filter.js';
 import { normUrl } from './dedup.js';
 import { thresholdDays } from './freshness.js';
@@ -17,7 +17,11 @@ const platformId = p => sourceIdOf(typeof p === 'string' ? p : p.domains?.[0] ||
 export function searchFingerprint(profile, id = 'hh') {
   const platform = (profile.platforms || []).find(p => platformId(p) === id);
   const age = thresholdDays({ source_kind: sourceKindOf(id) }, profile);
-  return sha256(JSON.stringify([age, platform?.area_ids, ...SEARCH_FIELDS.map(f => profile[f] ?? null)]));
+  const first = setting(profile, id === 'threads' ? 'threads_first_run_days' : 'first_run_days');
+  const overlap = setting(profile, id === 'threads' ? 'threads_overlap_days' : 'daily_overlap_days');
+  return sha256(JSON.stringify([age, platform?.area_ids, first, overlap, id === 'telegram' && setting(profile, 'telegram_overlap_posts'),
+    profile.experience_years, profile.work_permit_countries, profile.english_level, profile.salary_gross,
+    ...SEARCH_FIELDS.map(f => profile[f] ?? null)]));
 }
 const unique = xs => [...new Set(xs.filter(Boolean))];
 const channel = c => {
@@ -89,7 +93,8 @@ export function scanPlan(profile, sources, now) {
     });
     return { source_id: id, ...w, queries };
   });
-  const last = profile.last_full_discovery_date || sources.sources.discovery?.last_successful_scan_at;
+  const last = [profile.last_full_discovery_date, sources.sources.discovery?.last_successful_scan_at]
+    .filter(Boolean).sort((a, b) => Date.parse(b) - Date.parse(a))[0];
   const next = last ? new Date(Date.parse(last) + setting(profile, 'discovery_interval_days') * DAY) : now;
   const due = profile.force_discovery === true || now >= next;
   const tasks = (profile.platform_exclusions || []).map(sourceIdOf).includes('telegram') ? ['platforms'] : ['channels', 'platforms'];
@@ -137,8 +142,19 @@ export function reconcileLedger(ledger, plan = []) {
       s.reason = incomplete.length ? 'Не проверены: ' + incomplete.map(q => q.key).join(', ') : 'Не указаны страницы или число вакансий';
     }
     if (s.status !== 'checked' && !s.reason?.trim()) s.reason = 'Причина не указана в реестре';
+    for (const q of incomplete) if (!q.reason?.trim()) q.reason = s.reason;
   }
   return result;
+}
+
+export const queryChecked = (source, query) => ['checked', 'partial'].includes(source?.status) &&
+  !!source.pages && source.found != null && query?.status === 'checked';
+
+function newest(previous, incoming) {
+  if (incoming == null) return previous;
+  if (previous == null) return incoming;
+  if ([previous, incoming].every(v => /^\d+$/.test(v))) return BigInt(incoming) < BigInt(previous) ? previous : incoming;
+  return Date.parse(incoming) < Date.parse(previous) ? previous : incoming;
 }
 
 export function applyLedger(sources, ledger, plan, profile, now) {
@@ -153,8 +169,9 @@ export function applyLedger(sources, ledger, plan, profile, now) {
     for (const q of s.queries || []) {
       const cur = e.queries[q.key] ||= { last_successful_scan_at: null, watermark: null, cursor: null };
       const mode = planned?.queries?.find(item => item.key === q.key)?.mode || planned?.mode || 'first';
-      if (q.status === 'checked' && s.pages && s.found != null) {
-        const watermark = mode === 'incremental' ? q.watermark ?? cur.watermark : q.watermark ?? null;
+      if (cur.cursor_fingerprint !== fp || cur.cursor_mode !== mode) cur.cursor = null;
+      if (queryChecked(s, q)) {
+        const watermark = mode === 'incremental' || cur.fingerprint === fp ? newest(cur.watermark, q.watermark) : q.watermark ?? null;
         Object.assign(cur, { last_successful_scan_at: at, watermark, cursor: null, fingerprint: fp });
         if (mode !== 'incremental') cur.last_full_rescan_at = at;
         delete cur.cursor_mode;
@@ -209,18 +226,24 @@ export function useCachedLinks(vacancies, sources, profile, now) {
 export function enrichmentQueue(filtered, sources, profile, now) {
   const size = setting(profile, 'batch_size');
   const groups = new Map(), queued = new Map();
-  for (const r of filtered.results) {
-    if (r.evaluation.decision === 'block') continue;
+  const candidates = filtered.results.flatMap(o => {
+    if (o.evaluation.decision === 'block') return [];
+    if (!o.snapshots?.some(pageUrl)) return [o];
+    return o.snapshots.map(s => ({ ...s, snapshots: [s], opportunity_id: o.opportunity_id, evaluation: o.evaluation }));
+  });
+  for (const r of candidates) {
     const url = pageUrl(r);
-    if (!url || r.enrichment_attempted) continue;
+    if (!url) continue;
     const needsDescription = !docsOf(r, profile).some(d => d.description?.trim());
     const cached = cachedLink(sources, url, profile, now);
     const needsLinkCheck = r.availability.page_status === 'unchecked' && !cached;
     const gap = originGap(r, profile);
-    const needsOrigin = gap === 'origin-unchecked' || (gap === 'origin-not-found' && r.snapshots.every(s => !s.origin));
+    const needsOrigin = gap === 'origin-unchecked' || (gap === 'origin-not-found' && (r.snapshots || [r]).every(s => !s.origin));
+    if (r.enrichment_attempted && !(needsOrigin && r.availability.page_status === 'ok')) continue;
     if (cached?.status === 'closed' && r.availability.page_status === 'unchecked') continue;
-    if (gap === 'origin-not-found' && r.snapshots.some(s => s.origin && !s.origin.url)) continue;
-    const needsRoute = Object.hasOwn(r, 'response_route') && (!r.response_route || r.response_route === 'unknown') && !r.contacts?.length;
+    if (gap === 'origin-not-found' && !needsOrigin) continue;
+    const needsRoute = Object.hasOwn(r, 'response_route') && r.response_route !== 'page' &&
+      !(r.response_route === 'contact' && hasContact(r));
     if (!needsOrigin && !needsDescription && !needsLinkCheck && !needsRoute) continue;
     const needs = needsOrigin ? 'origin' : needsDescription ? 'description' : needsLinkCheck ? 'link_check' : 'route';
     const key = normUrl(url);

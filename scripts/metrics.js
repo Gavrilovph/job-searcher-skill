@@ -5,6 +5,7 @@ import { runsDir, statePath } from './state.js';
 
 import { pageUrl } from './normalize.js';
 import { normUrl } from './dedup.js';
+import { queryChecked } from './sources.js';
 import { STATUS_RU } from './config.js';
 const count = (list, key) => list.reduce((acc, x) => ({ ...acc, [key(x)]: (acc[key(x)] || 0) + 1 }), {});
 
@@ -22,7 +23,7 @@ export function runMetrics({ plan = [], normalized, opportunities, filtered, led
   const planned = plan.filter(p => p.mode !== 'not_scheduled');
   const tasks = planned.flatMap(p => {
     const row = ledger.sources.find(s => s.source_id === p.source_id);
-    return p.queries?.length ? p.queries.map(q => !!row?.pages && row.found != null && row.queries?.find(r => r.key === q.key)?.status === 'checked')
+    return p.queries?.length ? p.queries.map(q => queryChecked(row, row?.queries?.find(r => r.key === q.key)))
       : [row?.status === 'checked'];
   });
   const uniqueLinks = check => new Set(normalized.vacancies.filter(check).map(v => normUrl(pageUrl(v))).filter(Boolean)).size;

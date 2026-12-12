@@ -213,3 +213,36 @@ test('queue reads raw data, skips exact history, keeps unfamiliar titles, no rep
   runPipeline('enrich-apply', dir, { now: NOW, input: file });
   assert.equal(runPipeline('enrich', dir, { now: NOW }).enrich.total, 0);
 });
+
+test('queue retains every distinct snapshot URL and an unresolved mirror after a batch', () => {
+  const dir = freshRun(), input = join(dir, 'batch.json');
+  const urls = ['https://hh.ru/vacancy/81','https://hh.kz/vacancy/81'];
+  const raw = [...urls, urls[1] + '?utm_source=copy'].map(url => ({ platform: 'hh', title: 'A', url }));
+  writeFileSync(join(dir, FILES.raw), JSON.stringify(raw));
+  const queue = () => read(dir, FILES.enrichment).rounds.flatMap(r => r.batches.flatMap(b => b.items));
+  const apply = entries => {
+    writeFileSync(input, JSON.stringify(entries));
+    return runPipeline('enrich-apply', dir, { now: NOW, input }).enrichapply;
+  };
+  assert.equal(runPipeline('enrich', dir, { now: NOW }).enrich.total, 2);
+  assert.equal(apply({ [urls[0]]: { page_status: 'ok', is_aggregator: true }, [urls[1]]: { page_status: 'error' } }).updated, 3);
+  assert.deepEqual(queue().map(i => [i.url, i.needs]), [[urls[0], 'origin']]);
+  assert.equal(runPipeline('enrich', dir, { now: NOW }).enrich.total, 1);
+  apply({ [urls[0]]: { page_status: 'ok', origin: { url: null, chain: [urls[0]] } } });
+  assert.equal(queue().length, 0);
+  assert.equal(runPipeline('enrich', dir, { now: NOW }).enrich.total, 0);
+  const retry = { [urls[1]]: { page_status: 'ok', text: 'Ищем аналитика', response_route: 'page' } };
+  assert.equal(apply(retry).updated, 2);
+  assert.equal(apply(retry).updated, 2);
+  assert.equal(runPipeline('enrich', dir, { now: NOW }).enrich.total, 0);
+  assert.equal(read(dir, FILES.raw).filter(r => r.full_description === 'Ищем аналитика').length, 2);
+});
+
+test('a queued canonical Telegram permalink updates its public preview variant', () => {
+  const dir = freshRun(), input = join(dir, 'batch.json');
+  writeFileSync(join(dir, FILES.raw), JSON.stringify([{ platform: 'tg', title: null, tg_message_link: 'https://t.me/s/Jobs_Channel/63' }]));
+  runPipeline('enrich', dir, { now: NOW });
+  const item = read(dir, FILES.enrichment).rounds[0].batches[0].items[0];
+  writeFileSync(input, JSON.stringify({ [item.url]: { page_status: 'ok', text: 'Аналитик' } }));
+  assert.equal(runPipeline('enrich-apply', dir, { now: NOW, input }).enrichapply.updated, 1);
+});
