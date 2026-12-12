@@ -395,3 +395,22 @@ test('missing route, unverified contact and conflicting formats stay visible', (
   const b = { ...a, work_format: 'remote' };
   assert.equal(evaluate({ ...a, snapshots: [a, b] }, AUDIT, NOW).decision, 'needs_review');
 });
+
+test('a shared generic phrase or a required tag on an optional term cannot prove a violation', () => {
+  const rule = 'Angular как основной стек';
+  for (const [description, evidence] of [
+    ['Основной стек Java', { criterion: 'semantic_rule', classification: 'violation', term: rule, quote: 'Основной стек Java' }],
+    ['Angular не основной стек', { criterion: 'semantic_rule', classification: 'violation', term: rule, quote: 'Angular не основной стек' }],
+    ['SAP будет плюсом', { criterion: 'tech_blocker', classification: 'required', term: 'SAP', quote: 'SAP' }],
+  ]) {
+    const v = vacancy('Analyst', description, { work_format: 'remote' });
+    assert.equal(evaluate(v, { ...AUDIT, semantic_rules: [rule] }, NOW, { evidence: [evidence] }).decision, 'needs_review');
+  }
+});
+
+test('short explicit language requirements in either word order override primary language', () => {
+  for (const desc of ['Must speak German.', 'Немецкий обязателен.', 'Требуется немецкий.', 'Немецкий C1, французский желателен.']) {
+    assert.equal(langOf('Analyst', desc).reason_code, 'language-required:de', desc);
+  }
+  assert.equal(langOf('Analyst', 'Немецкий не обязателен.').result, 'pass');
+});

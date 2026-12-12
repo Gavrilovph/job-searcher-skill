@@ -5,7 +5,10 @@ import { norm, termRegex, OPTIONAL_MARKERS, NEGATION_MARKERS } from './text.js';
 // Generated timestamps and feedback history do not change the meaning of a job.
 export function assessmentHash(o, profile) {
   const { history, last_run_date, last_full_discovery_date, ...settings } = profile;
-  const snapshots = (o.snapshots || [o]).map(({ discovered_at, verified_at, link_cache_hit, raw, ...s }) => s);
+  const snapshots = (o.snapshots || [o]).map(({ discovered_at, verified_at, link_cache_hit, raw, ...s }) => {
+    if (s.origin) s.origin = { ...s.origin, verified_at: null };
+    return s;
+  });
   return sha256(JSON.stringify({ settings, snapshots }));
 }
 
@@ -42,9 +45,9 @@ function allowed(e, a, p) {
 // Arbitrary rules cannot be proved by string matching. Defer a violation with
 // no shared subject, conflicting evidence or an explicit qualification.
 export function supportsViolation(e, rules) {
-  const terms = norm(e.term).match(/[\p{L}\p{N}]{3,}/gu) || [];
-  return terms.some(t => termRegex(t).test(norm(e.quote))) &&
-    !OPTIONAL_MARKERS.test(e.quote) && !NEGATION_MARKERS.test(e.quote) &&
+  const terms = (norm(e.term).match(/[\p{L}\p{N}]{3,}/gu) || []).filter(t => !/^(как|the)$/iu.test(t));
+  return terms.length > 0 && terms.every(t => termRegex(t).test(norm(e.quote))) &&
+    !OPTIONAL_MARKERS.test(e.quote) && !NEGATION_MARKERS.test(e.quote) && !termRegex('не').test(e.quote) &&
     !rules.some(r => r.term === e.term && r.classification === 'ambiguous');
 }
 

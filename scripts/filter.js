@@ -274,8 +274,6 @@ function techBlockers(o, p, docs) {
   for (const t of list) {
     const usable = docs.flatMap(d => d.evidence.filter(e => e.criterion === 'tech_blocker' && e.term.toLowerCase() === t.toLowerCase())
       .map(e => ({ ...e, source_id: d.id })));
-    const req = usable.find(e => e.classification === 'required' && !OPTIONAL_MARKERS.test(e.quote) && !NEGATION_MARKERS.test(e.quote));
-    if (req) return res('tech_blockers', 'block', 'blocker-tech:' + t, { evidence: req.quote, source_id: req.source_id });
     if (usable.some(e => ['ambiguous', 'required'].includes(e.classification))) ambiguous.push({ term: t, reason: 'semantic-ambiguous' });
 
     const hits = findTerm(docs, t);
@@ -283,13 +281,17 @@ function techBlockers(o, p, docs) {
       const c = classifyOccurrence(h);
       // An annotation covers only this occurrence. Explicit requirements always win.
       if (h.field === 'title' || (c === 'required' && REQUIRED_MARKERS.test(context(h).sentence))) return { h, c };
-      const note = usable.find(e => {
-        if (e.source_id !== h.doc.id || !['negated', 'context', 'optional'].includes(e.classification)) return false;
+      const notes = usable.filter(e => {
+        if (e.source_id !== h.doc.id) return false;
         const q = norm(e.quote);
         const start = h.text.indexOf(q);
         return start >= 0 && h.text.lastIndexOf(q) === start && start <= h.index && h.index + h.match.length <= start + q.length;
       });
-      return { h, c: note ? note.classification : c };
+      if (notes.some(e => e.classification === 'required')) {
+        if (c === 'optional' || c === 'negated' || notes.some(e => e.classification !== 'required')) return { h, c: 'ambiguous' };
+        if (notes.some(e => e.quote.trim().length > h.match.length)) return { h, c: 'required' };
+      }
+      return { h, c: notes.find(e => e.classification !== 'required')?.classification || c };
     });
     const required = classes.find(x => x.c === 'required');
     if (required) return res('tech_blockers', 'block', 'blocker-tech:' + t, { evidence: quote(required.h.text, required.h.index, required.h.match.length), source_id: required.h.doc.id });
@@ -412,9 +414,10 @@ function requiredLanguage(text, lang, inTitle) {
       continue;
     }
     const patterns = /^[A-Z]/.test(name)
-      ? [`(?<![\\p{L}])${LEVEL_BEFORE}${n}`, `${n}${LEVEL_AFTER}`, `(?:fluency|proficiency)\\s+in\\s+(?:\\p{L}+\\s+and\\s+)?${n}`, `${n}-speaking`]
+      ? [`(?<![\\p{L}])${LEVEL_BEFORE}${n}`, `${n}${LEVEL_AFTER}`, `(?:fluency|proficiency)\\s+in\\s+(?:\\p{L}+\\s+and\\s+)?${n}`, `[Mm]ust\\s+speak\\s+${n}`]
       : [`${n}[^.\\n]{0,25}язык|язык\\p{L}*\\s*[:\\-–—]?\\s*${n}`];
-    if (lang === 'de') patterns.push('deutschkenntnisse|(?:fließend\\p{L}*|verhandlungssicher\\p{L}*|sehr\\s+gute\\p{L}*)\\s+deutsch|deutsch\\s+(?:fließend|verhandlungssicher|auf\\s+C1)');
+    if (!/^[A-Z]/.test(name)) patterns.push(`${n}\\s+(?:обязател|необходим|требуется|[BC][12])`, `(?:обязателен|требуется|необходим)\\s+${n}`);
+    if (name === 'Deutsch') patterns.push('[Dd]eutschkenntnisse|(?:fließend\\p{L}*|verhandlungssicher\\p{L}*|sehr\\s+gute\\p{L}*)\\s+[Dd]eutsch|[Dd]eutsch\\s+(?:fließend|verhandlungssicher|auf\\s+C1)');
     for (const src of patterns) {
       for (const m of text.matchAll(new RegExp(src, /^[A-Z]/.test(name) ? 'gu' : 'giu'))) {
         const hit = { text, index: m.index, match: m[0], field: 'description' };

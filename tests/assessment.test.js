@@ -79,3 +79,11 @@ test('a skill phrase can cite its exact profile form without changing the body q
     assert.equal(evaluate(o, p, now, a).decision, 'needs_review');
   }
 });
+
+test('a repeated origin check with unchanged facts does not invalidate the assessment', () => {
+  const { o, p, a } = sample({ text: 'Системный анализ и SQL', raw: { origin: { url: 'https://example.org/job', page_status: 'ok' } }, assessment: {} });
+  o.snapshots[0].origin.verified_at = now.toISOString();
+  assert.equal(assessmentHash(o, p), a.input_hash);
+  o.snapshots[0].origin.closed_signal = true;
+  assert.notEqual(assessmentHash(o, p), a.input_hash);
+});
