@@ -34,3 +34,10 @@ Answers: when was the last run, how long it took, what each source returned. Hum
 
 1. **Start:** `pipeline.js status` for the last run; `pipeline.js metrics job-searcher-data --days=7` for trends (yield per source, block reasons, duplicates, durations). If captcha/429 was recorded for a platform in the last 7 days, double pacing for it.
 2. **Timing questions:** answer from `metrics` / journal rows only; if < 3 runs, say the sample is small.
+
+
+## Reading the numbers
+
+- `phase_seconds` uses elapsed time between phase boundaries. Collection starts at plan, enrichment spans all batches, assessment runs from dedup to evaluate, and drafting runs from evaluate to report. These intervals include pauses. `elapsed_seconds` ends at the first finish attempt that started persistence. Fixed `--now` values can give zero durations.
+- `listing_pages` comes from the ledger. `enriched_urls`, `cached_urls`, `origins` and `origin_checks` count distinct normalized URLs per run. An origin check needs a verification timestamp and an observed page status. Redirect hops and independent browser activity are outside these counts.
+- `vacancies.jsonl` contains observations, decisions and rejection records. A rejection retains its zero-based input index, source and error after cleanup. Inspect and correct the full rejected record in normalized_vacancies.json before finishing if possible. Unresolved rejections make the run partial.

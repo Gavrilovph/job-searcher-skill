@@ -200,18 +200,16 @@ function groupRun(dir, profile, vacancies, exactOnly = false) {
   const fb = feedbackEffects(loadFeedback(dataDir));
   const history = [...historyFromProfile(profile), ...fb.history];
   // Only previous visible decisions count as seen. Seen never means dismissed.
+  const seenKeys = new Set();
   if (!exactOnly && hasState(dir)) {
-    const { records, errors } = readJsonl(join(dataDir, STORE.vacancies));
-    if (errors.length) throw new Error('vacancies.jsonl: corrupt lines ' + errors.map(e => e.line).join(', '));
     const current = loadState(dir).run_id;
-    const keys = new Set();
-    for (const record of records) {
-      if (record.type !== 'decision' || record.run_id === current || !['pass', 'needs_review'].includes(record.decision)) continue;
-      for (const key of record.identity_keys || [record.opportunity_id]) keys.add(key);
-    }
-    for (const key of keys) history.push({ identity_keys: [key], state: 'seen' });
+    const { errors } = readJsonl(join(dataDir, STORE.vacancies), record => {
+      if (record.type !== 'decision' || record.run_id === current || !['pass', 'needs_review'].includes(record.decision)) return;
+      for (const key of record.identity_keys || [record.opportunity_id]) seenKeys.add(key);
+    });
+    if (errors.length) throw new Error('vacancies.jsonl: corrupt lines ' + errors.map(e => e.line).join(', '));
   }
-  return dedupVacancies(vacancies, history, fb.links, { exactOnly });
+  return dedupVacancies(vacancies, history, fb.links, { exactOnly, seenKeys });
 }
 
 export function stepDedup(dir, { now, policy, profile }) {
@@ -243,7 +241,7 @@ export function stepEvaluate(dir, { now, policy, profile }) {
     total: results.length,
     pass: 0, needs_review: 0, block: 0, ...countBy(decisions.map(d => d.decision)),
     blocked_reasons: countBy(decisions.filter(d => d.blocked_reason).map(d => d.blocked_reason)),
-    review_reasons: countBy(decisions.flatMap(d => d.review_reasons)),
+    review_reasons: countBy(decisions.filter(d => d.decision === 'needs_review').flatMap(d => d.review_reasons)),
     readiness: countBy(results.filter(r => r.ranking).map(r => r.ranking.readiness)),
     unassessed: results.filter(r => r.assessment_required && r.evaluation.review_reasons.some(c => c.startsWith('assessment-'))).length,
   };
@@ -270,11 +268,13 @@ function coverage(dir) {
 }
 
 function reportOutput(dir, profile, now) {
+  const state = hasState(dir) ? loadState(dir) : null;
   return generateReport({
     filtered: readJson(dir, FILES.filtered),
     ledger: coverage(dir),
     applyResults: optional(dir, FILES.applyResults, []),
-    profile, now,
+    profile: state?.timezone ? { ...profile, timezone: state.timezone } : profile,
+    now: state?.timezone ? new Date(state.created_at) : now,
   });
 }
 
@@ -326,21 +326,22 @@ function persistRun(dir, { now, profile }) {
   const plan = optional(dir, FILES.plan, { sources: [] }).sources;
 
   for (const file of [STORE.vacancies, STORE.applications, STORE.feedback]) {
-    const { errors } = readJsonl(join(dataDir, file));
+    const { errors } = readJsonl(join(dataDir, file), () => {});
     if (errors.length) throw new Error(file + ': corrupt lines ' + errors.map(e => e.line).join(', '));
   }
   const applied = applyLedger(loadSources(dataDir), ledger, plan, profile, new Date(optional(dir, FILES.plan, {}).generated_at || state.created_at));
   const changes = applied.changes;
   if (state.phases.finish.status !== 'in_progress') startPhase(dir, 'finish', now);
   replaceRunRecords(join(dataDir, STORE.vacancies), runId, [
+    ...normalized.rejected.map(({ index, raw, error }) => ({ type: 'rejection', run_id: runId, index, source_id: sourceIdOf(raw?.platform), error })),
     ...normalized.vacancies.map(v => ({ type: 'observation', run_id: runId, observed_at: v.discovered_at, vacancy: v })),
     ...filtered.results.map(r => ({ type: 'decision', run_id: runId, opportunity_id: r.opportunity_id, member_ids: r.member_ids, identity_keys: r.identity_keys, decision: r.evaluation.decision, blocked_reason: r.evaluation.blocked_reason, review_reasons: r.evaluation.review_reasons, evaluated_at: r.evaluation.evaluated_at })),
   ]);
   replaceRunRecords(join(dataDir, STORE.applications), runId,
-    applyResults.map(a => ({ type: 'draft', run_id: runId, opportunity_id: a.opportunity_id, action: a.action, has_draft: !!a.cover_letter_draft, sent: false, at: now.toISOString() })));
+    applyResults.map(a => ({ type: 'draft', run_id: runId, opportunity_id: a.opportunity_id, action: a.action, has_draft: !!a.cover_letter_draft?.trim(), sent: false, at: now.toISOString() })));
 
   const metrics = runMetrics({ plan, normalized, opportunities, filtered, ledger, applyResults, state, now });
-  const status = metrics.sources_incomplete.length || metrics.unassessed ? 'partial' : 'completed';
+  const status = metrics.sources_incomplete.length || metrics.unassessed || metrics.rejected ? 'partial' : 'completed';
   const journalPath = join(dataDir, STORE.journal);
   const profile_updates = { last_run_date: runId.slice(0, 10) };
   if (ledger.sources.some(s => s.source_id === 'discovery' && s.status === 'checked')) profile_updates.last_full_discovery_date = profile_updates.last_run_date;
@@ -393,7 +394,7 @@ function tracked(step, dir, ctx) {
     if (track) {
       if (phase === 'evaluate') finishPhase(dir, 'assess', { counts: { unassessed: result.unassessed }, now: ctx.now });
       if (phase === 'report') finishPhase(dir, 'drafts', { now: ctx.now });
-      finishPhase(dir, phase, { counts: result, now: ctx.now });
+      finishPhase(dir, phase, { counts: result, now: ctx.clock() });
     }
     return result;
   } catch (e) {
@@ -413,8 +414,9 @@ function closeCollect(dir, now) {
     s.profile_sha256 = profileHash;
     s.raw_sha256 = digest(dir, FILES.raw);
     if (s.phases.enrich?.status === 'in_progress' && optional(dir, FILES.enrichment, {}).total !== 0) throw new Error('enrichment queue is missing or not empty');
-    s.phases.enrich = { ...s.phases.enrich, status: 'completed', finished_at: now.toISOString() };
-    s.phases.collect = { ...s.phases.collect, status: ledgerOk ? 'completed' : 'partial', finished_at: now.toISOString(), counts: { raw, ledger: ledgerOk } };
+    s.phases.enrich = { ...s.phases.enrich, status: 'completed', finished_at: s.phases.enrich?.finished_at || now.toISOString() };
+    s.phases.collect = { ...s.phases.collect, status: ledgerOk ? 'completed' : 'partial', finished_at: s.phases.collect.finished_at || now.toISOString(),
+      counts: { ...s.phases.collect.counts, raw, ledger: ledgerOk } };
   }, now);
 }
 
@@ -423,7 +425,9 @@ const RUN_STEPS = {
   all: [stepNormalize, stepDedup, stepEvaluate], enrich: [stepEnrich], 'enrich-apply': [stepEnrichApply], report: [stepReport], finish: [stepFinish],
 };
 
-export function runPipeline(command, dir, { now = new Date(), permissions, reportPath, input } = {}) {
+export function runPipeline(command, dir, { now: fixedNow, permissions, reportPath, input } = {}) {
+  const clock = () => fixedNow ?? new Date();
+  const now = clock();
   if (!RUN_STEPS[command]) throw new Error(`unknown command "${command}" (expected ${[...Object.keys(RUN_STEPS), 'init', 'status', 'metrics'].join(' | ')})`);
   const state = hasState(dir) ? loadState(dir) : null;
   if (state && state.phases.finish.status === 'completed') {
@@ -440,7 +444,7 @@ export function runPipeline(command, dir, { now = new Date(), permissions, repor
     closeCollect(dir, now);
   }
   const out = { command, run_dir: dir, now: now.toISOString(), policy, profile_warnings: warnings };
-  for (const step of RUN_STEPS[command]) out[step.name.replace(/^step/, '').toLowerCase()] = tracked(step, dir, { now, policy, profile, reportPath, input });
+  for (const step of RUN_STEPS[command]) out[step.name.replace(/^step/, '').toLowerCase()] = tracked(step, dir, { now: clock(), clock, policy, profile, reportPath, input });
   if (state && command === 'collect') {
     finishPhase(dir, 'collect', { counts: out.collect, now });
     updateState(dir, s => { s.raw_sha256 = digest(dir, FILES.raw); }, now);
@@ -495,7 +499,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     process.exit(1);
   }
   try {
-    const now = arg('now') ? new Date(arg('now')) : new Date();
+    const now = arg('now') ? new Date(arg('now')) : undefined;
     const fields = Object.fromEntries(Object.entries(FEEDBACK_ARGS).map(([a, f]) => [f, arg(a)]).filter(([, v]) => v));
     const out = DATA_COMMANDS.has(command)
       ? runDataCommand(command, resolve(dir), { now, days: arg('days') && Number(arg('days')), timeZone: arg('tz'), action: rest[0], fields })

@@ -87,8 +87,10 @@ export function checkOwner(dir) {
 
 export function startPhase(runDir, name, now = new Date()) {
   return updateState(runDir, s => {
+    const previous = s.phases[name];
     for (const later of PHASES.slice(PHASES.indexOf(name) + 1)) s.phases[later] = phase();
-    s.phases[name] = { ...phase(), status: 'in_progress', started_at: now.toISOString() };
+    const continued = ['collect', 'enrich'].includes(name) && previous?.status === 'in_progress';
+    s.phases[name] = { ...phase(), status: 'in_progress', started_at: continued ? previous.started_at : now.toISOString() };
   }, now);
 }
 
@@ -114,6 +116,8 @@ export function changedPhase(dir, state, before = 'finish') {
 export function finishPhase(runDir, name, { status = 'completed', counts = null, now = new Date() } = {}) {
   return updateState(runDir, s => {
     const p = s.phases[name] = { ...s.phases[name], status, finished_at: now.toISOString(), counts };
+    if (name === 'assess') p.started_at = s.phases.dedup.finished_at;
+    if (name === 'drafts') p.started_at = s.phases.evaluate.finished_at;
     if (FILE_FOR[name]) p.sha256 = digest(runDir, FILE_FOR[name]);
     if (name === 'report') p.ledger_sha256 = digest(runDir, 'sources_ledger.json');
   }, now);

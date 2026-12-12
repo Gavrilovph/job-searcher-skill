@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, renameSync, existsSync, appendFileSync, mkdirSync, unlinkSync, mkdtempSync, readdirSync, rmdirSync, linkSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, existsSync, appendFileSync, mkdirSync, unlinkSync, mkdtempSync, readdirSync, rmdirSync, linkSync, openSync, readSync, closeSync } from 'node:fs';
 import { dirname, join, basename } from 'node:path';
 import { createHash } from 'node:crypto';
 
@@ -14,14 +14,35 @@ export const readJson = path => JSON.parse(readFileSync(path, 'utf8'));
 export const writeJson = (path, data) => atomicWrite(path, JSON.stringify(data, null, 2) + '\n');
 export const sha256 = text => createHash('sha256').update(text).digest('hex');
 
-// Corrupt lines are reported, never silently skipped or "repaired".
-export function readJsonl(path) {
-  if (!existsSync(path)) return { records: [], errors: [] };
+// Keep the synchronous CLI bounded by a chunk and the longest JSONL entry.
+// Decode across UTF-8 boundaries and reject corrupt files before replacing them.
+export function readJsonl(path, visit) {
   const records = [], errors = [];
-  readFileSync(path, 'utf8').split('\n').forEach((line, i) => {
+  if (!existsSync(path)) return { records, errors };
+  const buffer = Buffer.allocUnsafe(64 * 1024);
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let rest = '', number = 0;
+  function consume(line) {
+    number++;
     if (!line.trim()) return;
-    try { records.push(JSON.parse(line)); } catch (e) { errors.push({ line: i + 1, error: e.message }); }
-  });
+    let record;
+    try {
+      record = JSON.parse(line);
+      if (!record || typeof record !== 'object' || Array.isArray(record)) throw new Error('expected a JSON object');
+    } catch (e) { errors.push({ line: number, error: e.message }); return; }
+    if (visit) visit(record, line);
+    else records.push(record);
+  }
+  const fd = openSync(path, 'r');
+  try {
+    let size;
+    while ((size = readSync(fd, buffer))) {
+      const lines = (rest + decoder.decode(buffer.subarray(0, size), { stream: true })).split('\n');
+      rest = lines.pop();
+      for (const line of lines) consume(line);
+    }
+    consume(rest + decoder.decode());
+  } finally { closeSync(fd); }
   return { records, errors };
 }
 
@@ -34,10 +55,24 @@ export function appendJsonl(path, records) {
 
 // Replaces one run's records (keeps the rest in order). A file with corrupt lines is never rewritten.
 export function replaceRunRecords(path, runId, records) {
-  const { records: all, errors } = readJsonl(path);
-  if (errors.length) throw new Error(`${path}: corrupt lines ${errors.map(e => e.line).join(', ')}, not rewriting`);
-  const kept = all.filter(r => r.run_id !== runId);
-  atomicWrite(path, [...kept, ...records].map(r => JSON.stringify(r) + '\n').join(''));
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.${process.pid}.tmp`;
+  let chunk = '';
+  const write = line => {
+    chunk += line + '\n';
+    if (chunk.length >= 65536) { appendFileSync(tmp, chunk); chunk = ''; }
+  };
+  writeFileSync(tmp, '');
+  try {
+    const { errors } = readJsonl(path, (r, line) => { if (r.run_id !== runId) write(line); });
+    if (errors.length) throw new Error(`${path}: corrupt lines ${errors.map(e => e.line).join(', ')}, not rewriting`);
+    for (const record of records) write(JSON.stringify(record));
+    if (chunk) appendFileSync(tmp, chunk);
+    renameSync(tmp, path);
+  } catch (e) {
+    if (existsSync(tmp)) unlinkSync(tmp);
+    throw e;
+  }
   return records.length;
 }
 

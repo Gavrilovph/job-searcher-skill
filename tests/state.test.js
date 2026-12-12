@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runPipeline, runDataCommand, FILES, STORE, PRUNE_AFTER_FINISH } from '../scripts/pipeline.js';
 import { createRun, recover, loadState, lockPath } from '../scripts/state.js';
-import { atomicWrite, readJsonl, acquireLock, releaseLock, LockError } from '../scripts/storage.js';
+import { atomicWrite, readJsonl, replaceRunRecords, acquireLock, releaseLock, LockError } from '../scripts/storage.js';
 import { aggregateMetrics } from '../scripts/metrics.js';
 
 const FIXTURE = fileURLToPath(new URL('./fixtures/run/', import.meta.url));
@@ -189,6 +189,10 @@ test('finish: history files, metrics and run status', () => {
   const { records } = readJsonl(join(r.dataDir, STORE.vacancies));
   assert.equal(records.filter(x => x.type === 'observation').length, 10);
   assert.equal(records.filter(x => x.type === 'decision').length, 8);
+  const rejected = records.filter(x => x.type === 'rejection');
+  assert.deepEqual(rejected.map(x => [x.index, x.source_id]), [[10, 'telegram']]);
+  assert.match(rejected[0].error, /direct/);
+  assert.ok(!Object.hasOwn(rejected[0], 'raw'));
   const apps = readJsonl(join(r.dataDir, STORE.applications)).records;
   assert.deepEqual(apps.map(a => [a.type, a.sent]), [['draft', false], ['draft', false]]);
   const m = loadState(r.runDir).metrics;
@@ -372,4 +376,90 @@ test('legacy finished runs with six phases remain readable and untouched', () =>
   assert.equal(aggregateMetrics(r.dataDir, { now: LATER }).pass, 2);
   assert.equal(runPipeline('finish', r.runDir).finish.already_finished, true);
   assert.equal(readFileSync(path, 'utf8'), before);
+});
+
+test('streaming history preserves UTF-8 across chunks, legacy lines and the original corrupt file', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jss-jsonl-')), path = join(dir, STORE.vacancies);
+  const prefix = '{"run_id":"old", "text":"';
+  const old = prefix + 'x'.repeat(65535 - prefix.length) + '🎉Привет"}';
+  writeFileSync(path, '{"run_id":"new"}\n'.padEnd(65536, '\n') + old);
+  const next = { run_id: 'new', type: 'decision' };
+  replaceRunRecords(path, 'new', [next]);
+  assert.equal(readFileSync(path, 'utf8'), old + '\n' + JSON.stringify(next) + '\n');
+  const bad = old + '\nnull\n{broken';
+  writeFileSync(path, bad);
+  assert.throws(() => replaceRunRecords(path, 'new', [next]), /corrupt lines 2, 3/);
+  assert.equal(readFileSync(path, 'utf8'), bad);
+  assert.deepEqual(readdirSync(dir), [STORE.vacancies]);
+});
+
+test('full CLI sequence runs alone with no matches, then a new source and changed search criteria', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'jss-cli-'));
+  let now = NOW.getTime();
+  const cmd = (name, dir, ...args) => {
+    const child = spawnSync(process.execPath, [cli, name, dir, ...args, '--now=' + new Date(now).toISOString()], { encoding: 'utf8' });
+    assert.equal(child.status, 0, child.stderr);
+    now += 60000;
+    return JSON.parse(child.stdout);
+  };
+  const profile = { schema_version: 1, job_title: 'Analyst', platforms: ['hh'], platform_exclusions: ['threads'], last_full_discovery_date: '2026-12-09' };
+  for (const day of [0, 1]) {
+    now = NOW.getTime() + day * 86400000;
+    if (day) Object.assign(profile, { work_format: ['remote'], telegram_channels: ['jobs'] });
+    const { run_dir: dir, run_id } = cmd('init', dataDir, '--tz=Asia/Yerevan');
+    assert.equal(cmd('status', dataDir).next_phase, 'plan');
+    writeFileSync(join(dir, FILES.profile), JSON.stringify(profile));
+    cmd('plan', dir);
+    const plan = JSON.parse(readFileSync(join(dir, FILES.plan), 'utf8'));
+    const required = plan.sources.filter(s => s.mode !== 'not_scheduled');
+    assert.deepEqual(required.map(s => s.mode), day ? ['full_rescan', 'first'] : ['first']);
+    mkdirSync(join(dir, FILES.parts));
+    const sources = required.map(({ source_id, queries }) => {
+      writeFileSync(join(dir, FILES.parts, source_id + '.json'), '[]');
+      return { source_id, name: source_id, pages: 1, found: 0, status: 'checked', queries: queries.map(({key}) => ({ key, status: 'checked' })) };
+    });
+    writeFileSync(join(dir, FILES.ledger), JSON.stringify({schema_version: 1, sources}));
+    assert.equal(cmd('collect', dir).collect.total, 0);
+    assert.equal(cmd('enrich', dir).enrich.total, 0);
+    cmd('normalize', dir);
+    cmd('dedup', dir);
+    assert.equal(cmd('status', dataDir).next_phase, 'evaluate');
+    assert.equal(cmd('evaluate', dir).evaluate.total, 0);
+    assert.equal(cmd('status', dataDir).next_phase, 'report');
+    const path = join(dataDir, 'reports', run_id + '.md');
+    cmd('report', dir, '--report=' + path);
+    const { status, metrics } = cmd('finish', dir).finish;
+    assert.equal(status, 'completed');
+    assert.deepEqual([metrics.raw, metrics.drafts, metrics.sent, metrics.rejected], [0, 0, 0, 0]);
+    assert.deepEqual([metrics.checked_tasks, metrics.planned_tasks, metrics.listing_pages], Array(3).fill(day + 1));
+    assert.deepEqual([metrics.phase_seconds.collect, metrics.phase_seconds.assess, metrics.phase_seconds.drafts], [60, 120, 120]);
+    assert.equal(readFileSync(path, 'utf8').match(/^## /gm).length, 8);
+    assert.equal(cmd('status', dataDir).next_phase, null);
+    assert.equal(cmd('finish', dir).finish.already_finished, true);
+  }
+});
+
+test('enrichment timing includes time between batches, verification metrics count distinct URLs', () => {
+  const r = newRun(), run = (cmd, min, args) => runPipeline(cmd, r.runDir, { now: new Date(NOW.getTime() + min * 60000), ...args });
+  run('plan', 0);
+  const urls = ['https://hh.ru/vacancy/20','https://hh.ru/vacancy/21'];
+  const parts = join(r.runDir, FILES.parts);
+  mkdirSync(parts);
+  writeFileSync(join(parts, 'hh.json'), JSON.stringify(urls.map(url => ({platform: 'hh', title: 'Analyst', url }))));
+  run('collect', 2);
+  run('enrich', 3);
+  const input = join(r.runDir, 'batch.json');
+  urls.forEach((url, i) => {
+    const origin = { url: 'https://example.org/jobs/3', page_status: 'ok', text: 'Проектирование API' };
+    writeFileSync(input, JSON.stringify({ [url]: { page_status: 'ok', is_aggregator: true, origin } }));
+    run('enrich-apply', 4 + i, { input });
+  });
+  writeFileSync(join(r.runDir, FILES.assessments), '{"schema_version":1,"assessments":[]}');
+  writeFileSync(join(r.runDir, FILES.applyResults), '[]');
+  run('all', 7);
+  run('report', 8);
+  const m = run('finish', 9).finish.metrics;
+  assert.deepEqual([m.enriched_urls, m.origins, m.origin_checks], [2, 1, 1]);
+  assert.deepEqual([m.phase_seconds.collect, m.phase_seconds.enrich], [120, 120]);
+  assert.equal(m.unassessed, 2);
 });

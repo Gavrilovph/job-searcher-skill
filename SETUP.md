@@ -41,8 +41,8 @@ cd ~/.cursor/skills/job-searcher && npm test    # все тесты офлайн
   reports/
   runs/<run_id>/            # handoff-файлы и state.json каждого запуска
   sources.json              # окна сканирования, watermark'и, кэш ссылок
-  vacancies.jsonl           # история решений
-  applications.jsonl        # черновики (sent: false)
+  vacancies.jsonl           # наблюдения, решения и причины отклонения записей
+  applications.jsonl        # отметки о подготовке черновиков (sent: false)
   feedback.jsonl            # твоя обратная связь (с отменой)
 ```
 

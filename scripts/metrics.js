@@ -6,7 +6,7 @@ import { runsDir, statePath } from './state.js';
 import { pageUrl } from './normalize.js';
 import { normUrl } from './dedup.js';
 import { queryChecked } from './sources.js';
-import { STATUS_RU } from './config.js';
+import { setting, STATUS_RU } from './config.js';
 const count = (list, key) => list.reduce((acc, x) => ({ ...acc, [key(x)]: (acc[key(x)] || 0) + 1 }), {});
 
 // Attribution: an opportunity counts once, for its representative source; other sources it was
@@ -35,6 +35,8 @@ export function runMetrics({ plan = [], normalized, opportunities, filtered, led
     enriched_urls: uniqueLinks(v => v.enrichment_attempted),
     cached_urls: uniqueLinks(v => v.link_cache_hit),
     origins: new Set(normalized.vacancies.map(v => normUrl(v.origin?.url)).filter(Boolean)).size,
+    origin_checks: new Set(normalized.vacancies.filter(v => v.origin?.verified_at && v.origin.page_status !== 'unchecked')
+      .map(v => normUrl(v.origin.url)).filter(Boolean)).size,
     new_opportunities: filtered.results.filter(r => !r.seen_before).length,
     unassessed: filtered.summary.unassessed || 0,
     review_reasons: filtered.summary.review_reasons || {},
@@ -48,7 +50,7 @@ export function runMetrics({ plan = [], normalized, opportunities, filtered, led
     possible_duplicate_pairs: opportunities.stats.possible_duplicate_pairs,
     pass: filtered.summary.pass, needs_review: filtered.summary.needs_review, block: filtered.summary.block,
     blocked_reasons: filtered.summary.blocked_reasons || {},
-    drafts: applyResults.filter(a => a.cover_letter_draft).length,
+    drafts: applyResults.filter(a => a.cover_letter_draft?.trim()).length,
     sent: 0,
     sources: bySource,
     sources_incomplete: ledger.sources.filter(s => ['partial', 'unavailable', 'not_checked', 'unsupported'].includes(s.status)).map(s => s.source_id),
@@ -81,6 +83,7 @@ export function aggregateMetrics(dataDir, { now = new Date(), days = 7 } = {}) {
     runs_by_status: count(runs, s => s.status),
     planned_tasks: sum('planned_tasks'), checked_tasks: sum('checked_tasks'), enriched_urls: sum('enriched_urls'), cached_urls: sum('cached_urls'),
     new_opportunities: sum('new_opportunities'), origins: sum('origins'), unassessed: sum('unassessed'), listing_pages: sum('listing_pages'),
+    origin_checks: sum('origin_checks'), rejected: sum('rejected'),
     raw, opportunities: sum('opportunities'), pass: sum('pass'), needs_review: sum('needs_review'), block: sum('block'),
     duplicate_share: raw ? +(sum('duplicates') / raw).toFixed(3) : null,
     avg_elapsed_seconds: runs.length ? Math.round(sum('elapsed_seconds') / runs.length) : null,
@@ -93,8 +96,8 @@ export function aggregateMetrics(dataDir, { now = new Date(), days = 7 } = {}) {
 // Markdown row for job-searcher-data/run-journal.md, derived only from structured run data.
 export function journalEntry({ state, ledger, metrics, profile, timeZone = 'UTC' }) {
   const fmt = iso => new Intl.DateTimeFormat('ru-RU', { timeZone, dateStyle: 'short', timeStyle: 'short' }).format(new Date(iso));
-  const nextFull = profile.last_full_discovery_date && profile.discovery_interval_days
-    ? new Date(new Date(profile.last_full_discovery_date).getTime() + profile.discovery_interval_days * 864e5).toISOString().slice(0, 10) : '—';
+  const nextFull = profile.last_full_discovery_date
+    ? new Date(Date.parse(profile.last_full_discovery_date) + setting(profile, 'discovery_interval_days') * 864e5).toISOString().slice(0, 10) : '—';
   const rows = [
     ['Запуск', `${state.run_id} (${state.status})`],
     ['Старт – конец', `${fmt(state.created_at)} – ${fmt(state.updated_at)} (${timeZone}), ${Math.round(metrics.elapsed_seconds / 60)} мин`],
