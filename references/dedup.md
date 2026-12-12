@@ -52,4 +52,4 @@ What the state does (applied in `evaluate`): `applied` → never listed for a re
 ## Limitations
 
 - Company aliases (Яндекс / Yandex) are not unified; such pairs are not flagged.
-- Description similarity is used only to resolve same-platform reposts.
+- Similar descriptions can flag related social posts or reinforce a same-platform candidate pair. Only verified identifiers, origins or explicit feedback can merge them.

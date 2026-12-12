@@ -214,3 +214,15 @@ test('verified origin connects mirror with board, preserving path case', () => {
   assert.equal(run([mirror, { ...board, url: url.toLowerCase() }]).opportunities.length, 2);
   assert.equal(run([board, { ...mirror, origin: { ...mirror.origin, page_status: 'unchecked' } }]).opportunities.length, 2);
 });
+
+test('repeated post comparisons keep the seven-day boundary and do not carry features across runs', () => {
+  const post = (id, day) => v({ platform: 'telegram', company: null, tg_message_link: 'https://t.me/jobs/' + id,
+    published_at: '2026-12-' + day + 'T00:00:00Z', full_description: 'Analyst for an international API platform.' });
+  const cards = [post(1, '01'), post(2, '08'), post(3, '09')];
+  const result = run(cards);
+  assert.equal(result.stats.possible_duplicate_pairs, 2);
+  assert.equal(result.opportunities.length, 3);
+  assert.deepEqual(run([...cards].reverse()), result);
+  cards[1].description = 'An entirely different vacancy in a sports club.';
+  assert.equal(run(cards).stats.possible_duplicate_pairs, 0);
+});

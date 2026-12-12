@@ -69,7 +69,8 @@ const sourceOfKey = k => k.split(':')[1];
 
 const comparableSalary = (a, b) => a?.min > 0 && b?.min > 0 && a.currency && a.currency === b.currency && a.period === b.period;
 
-const features = v => ({ company: normCompany(v.company), title: normText(v.title), location: normText(v.location) });
+const features = v => ({ company: normCompany(v.company), title: normText(v.title), location: normText(v.location),
+  published: v.published_at && Date.parse(v.published_at) });
 
 export function similarity(a, b, left = features(a), right = features(b)) {
   const signals = [], contradictions = [];
@@ -87,7 +88,7 @@ export function similarity(a, b, left = features(a), right = features(b)) {
     else contradictions.push('different-location');
   }
   if (a.published_at && b.published_at) {
-    const diff = Math.abs(Date.parse(a.published_at) - Date.parse(b.published_at)) / 86400000;
+    const diff = Math.abs(left.published - right.published) / 86400000;
     if (diff <= 7) { signals.push('date-within-7d'); score += 5; } else if (diff > 30) contradictions.push('dates-30d-apart');
   }
   if (comparableSalary(a.salary, b.salary)) {
@@ -104,7 +105,7 @@ export function similarity(a, b, left = features(a), right = features(b)) {
 
 // ---------- reposts (Telegram / Threads) ----------
 
-// Channels repost one vacancy as separate posts, often without a company; the post text is the only proof.
+// Text similarity flags a potential repost. It cannot establish identity.
 // Measured on real runs: reposts 0.85–0.99, digests and template posts of different vacancies ≤ 0.83.
 const POST_KINDS = new Set(['telegram', 'threads']);
 const REPOST_TEXT_SIM = 0.85;
@@ -118,16 +119,17 @@ const JOB_LINKS = [
 export const cleanPostText = s => normText(String(s || '').replace(/https?:\/\/\S+/g, ' ').replace(/\[[^\]]*\]/g, ' ').replace(/[^\p{L}\p{N}\s]/gu, ' '));
 const jobLinks = v => new Set(JOB_LINKS.flatMap(([site, re]) => [...String(v.description || '').matchAll(re)].map(m => `${site}:${m[1]}`)));
 
-export function isRepost(a, b) {
+export function isRepost(a, b, left = features(a), right = features(b)) {
   if (!POST_KINDS.has(a.source_kind) || !POST_KINDS.has(b.source_kind)) return false;
-  const ta = normText(a.title);
-  if (!ta || ta !== normText(b.title) || !a.published_at || !b.published_at) return false;
-  if (Math.abs(Date.parse(a.published_at) - Date.parse(b.published_at)) / 86400000 > REPOST_MAX_DAYS) return false;
-  const ca = normCompany(a.company), cb = normCompany(b.company);
+  if (!left.title || left.title !== right.title || !a.published_at || !b.published_at) return false;
+  if (Math.abs(left.published - right.published) > REPOST_MAX_DAYS * 864e5) return false;
+  const ca = left.company, cb = right.company;
   if (ca && cb && ca !== cb) return false;
-  const la = jobLinks(a), lb = jobLinks(b);
+  const la = left.links ??= jobLinks(a), lb = right.links ??= jobLinks(b);
   if (la.size && lb.size && ![...la].some(k => lb.has(k))) return false;
-  return trigramSim(cleanPostText(a.description), cleanPostText(b.description)) >= REPOST_TEXT_SIM;
+  const da = left.postSet ??= trigrams(cleanPostText(a.description));
+  const db = right.postSet ??= trigrams(cleanPostText(b.description));
+  return overlap(da, db) >= REPOST_TEXT_SIM;
 }
 
 // ---------- representative choice (order-independent) ----------
@@ -304,43 +306,48 @@ export function dedupVacancies(vacancies, history = [], links = { same: [], diff
   }
   let possiblePairs = 0, userSeparated = 0;
   if (!exactOnly) {
-    const groupedHistory = groupBy(hist, h => normCompany(h.company));
-    const companyGroups = groupBy(opportunities, o => normCompany(o.company));
+    const cache = new Map();
+    const cached = item => {
+      if (!cache.has(item)) cache.set(item, features(item));
+      return cache.get(item);
+    };
+    const groupedHistory = groupBy(hist, h => cached(h).company);
+    const companyGroups = groupBy(opportunities, o => cached(o).company);
     const posts = opportunities.filter(o => POST_KINDS.has(o.source_kind) && o.published_at);
-    const postGroups = groupBy(posts, o => normText(o.title));
+    const postGroups = groupBy(posts, o => cached(o).title);
     const flagged = new Set();
-    const compare = (a, b, repost, left, right) => {
+    const compare = (a, b, repost) => {
       const key = POST_KINDS.has(a.source_kind) && POST_KINDS.has(b.source_kind) && JSON.stringify([a.opportunity_id, b.opportunity_id].sort());
       if (key && flagged.has(key)) return;
       if (links.different.length && separated(new Set(a.identity_keys), new Set(b.identity_keys))) {
         if (key) flagged.add(key);
         userSeparated++; return;
       }
+      const left = cached(a), right = cached(b);
       const s = repost ? null : similarity(a, b, left, right);
-      if (repost ? !isRepost(a, b) : s.score < 50 || s.contradictions.length) return;
+      if (repost ? !isRepost(a, b, left, right) : s.score < 50 || s.contradictions.length) return;
       if (key) flagged.add(key);
       possiblePairs++;
       const signals = repost ? ['similar-post-text'] : s.signals;
       a.possible_duplicates.push({ opportunity_id: b.opportunity_id, signals });
       b.possible_duplicates.push({ opportunity_id: a.opportunity_id, signals });
     };
-    for (const group of companyGroups.values()) {
-      const cached = group.length > 1 ? group.map(features) : [];
+    for (const [company, group] of companyGroups) {
       for (let i = 0; i < group.length; i++) {
         const a = group[i];
-        for (let j = i + 1; j < group.length; j++) compare(a, group[j], false, cached[i], cached[j]);
+        for (let j = i + 1; j < group.length; j++) compare(a, group[j], false);
         if (a.seen_before) continue;
-        for (const h of groupedHistory.get(normCompany(a.company)) || []) {
+        for (const h of groupedHistory.get(company) || []) {
           if (!h.title) continue;
-          const s = similarity(a, h);
+          const s = similarity(a, h, cached(a), cached(h));
           if (s.score >= 50 && !s.contradictions.length) a.history_possible_matches.push({ keys: h.keys, state: h.state, signals: s.signals });
         }
       }
     }
     for (const group of postGroups.values()) {
-      group.sort((a, b) => a.published_at.localeCompare(b.published_at));
+      group.sort((a, b) => cached(a).published - cached(b).published);
       for (let i = 0; i < group.length; i++) for (let j = i + 1; j < group.length; j++) {
-        if (Date.parse(group[j].published_at) - Date.parse(group[i].published_at) > REPOST_MAX_DAYS * 864e5) break;
+        if (cached(group[j]).published - cached(group[i]).published > REPOST_MAX_DAYS * 864e5) break;
         compare(group[i], group[j], true);
       }
     }
