@@ -52,7 +52,7 @@ test('manual rows: links without tracking, TG message link, review reason, lette
   assert.match(markdown, /\[Системный аналитик\]\(https:\/\/hh\.ru\/vacancy\/1001\)/);
   assert.doesNotMatch(markdown, /utm_source/);
   assert.match(markdown, /https:\/\/t\.me\/fintech_hr\/42/);
-  assert.match(markdown, /⚠️ проверить: роль указана только в тексте/);
+  assert.match(markdown, /⚠️ проверить: смежная роль/);
   assert.match(markdown, /\[письмо ↓1\]\(#letter-1\)/);
 });
 

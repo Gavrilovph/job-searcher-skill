@@ -1,9 +1,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluate, MANDATORY_CRITERIA } from '../scripts/filter.js';
+import { evaluate as decide, MANDATORY_CRITERIA } from '../scripts/filter.js';
 import { normalizeProfile } from '../scripts/profile.js';
 import { FILTER_CASES } from './fixtures/filter-cases.js';
 import { TEST_PROFILE } from './fixtures/profile.js';
+
+import { assessmentHash } from '../scripts/assessment.js';
+
+// Replay explicit agent observations for the legacy rule tests.
+function evaluate(v, p, now, { role = 'match', language, evidence = v.notes || [] } = {}) {
+  const a = {
+    opportunity_id: v.id, input_hash: assessmentHash(v, p), role, requirements: 'match', summary: 'Test assessment',
+    evidence: [{ criterion: 'role', classification: role, quote: v.description || v.title },
+      ...(language ? [{ criterion: 'language', term: language, classification: 'primary', quote: v.description }] : []),
+      ...evidence].map(e => ({ ...e, snapshot_id: e.snapshot_id || v.id })),
+  };
+  return decide(v, p, now, a);
+}
 
 const NOW = new Date('2026-12-10T12:00:00Z');
 const PROFILE = normalizeProfile(TEST_PROFILE).profile;
@@ -14,8 +27,8 @@ const vacancy = (title, description, over = {}) => ({
   title, description, company: null, location: null, countries: [],
   work_format: 'unknown', salary: null,
   published_at: '2026-12-08T10:00:00Z', discovered_at: NOW.toISOString(),
-  date_issues: [], availability: { closed_signal: false, page_status: 'unchecked' },
-  contacts: [], semantic_evidence: [], requirements: {},
+  date_issues: [], url: 'https://example.org/1', response_route: 'page', availability: { closed_signal: false, page_status: 'ok' },
+  contacts: [], notes: [], requirements: {},
   ...over,
 });
 
@@ -28,13 +41,15 @@ const OVERRIDES = {
   // Missing description: blockers cannot be checked, so the result is incomplete, not a pass.
   'T-30': { decision: 'needs_review', why: 'описание отсутствует — проверка блокеров неполная' },
   // Empty title: role cannot be confirmed — review instead of a silent pass/mismatch.
+  'T-38': { decision: 'needs_review', why: 'a generic title does not prove a different profession' },
   'T-31': { decision: 'needs_review', why: 'пустой заголовок — роль не подтверждена' },
 };
 
 for (const tc of FILTER_CASES) {
   test(`${tc.id} ${tc.scenario}`, () => {
     const v = vacancy(tc.title, tc.desc, { requirements: { employment_type: tc.vac?.employment?.id ?? 'full' } });
-    const r = evaluate(v, PROFILE, NOW);
+    const role = tc.id === 'T-03' ? 'mismatch' : ['T-31', 'T-38'].includes(tc.id) ? 'unknown' : 'match';
+    const r = evaluate(v, PROFILE, NOW, { role });
     const o = OVERRIDES[tc.id];
     if (o) return assert.equal(r.decision, o.decision, o.why);
     if (tc.expectedPass) assert.notEqual(r.decision, 'block', `${tc.notes} :: ${r.blocked_reason}`);
@@ -126,19 +141,20 @@ test('USD salary without fx_rates -> review fx-rate-unavailable', () => {
 
 test('semantic evidence: verified "required" quote blocks', () => {
   const desc = 'Требования:\nРабота с SAP S/4HANA каждый день.';
-  const r = evaluate(vacancy('Системный аналитик', desc, { work_format: 'remote', semantic_evidence: [{ criterion: 'tech_blocker', term: 'SAP', classification: 'required', quote: 'Работа с SAP S/4HANA каждый день', confidence: 'high' }] }), AUDIT, NOW);
+  const r = evaluate(vacancy('Системный аналитик', desc, { work_format: 'remote', notes: [{ criterion: 'tech_blocker', term: 'SAP', classification: 'required', quote: 'Работа с SAP S/4HANA каждый день', confidence: 'high' }] }), AUDIT, NOW);
   assert.equal(r.blocked_reason, 'blocker-tech:SAP');
 });
 
 test('semantic evidence with a quote absent from text is not trusted -> review', () => {
   const desc = 'Описание без упоминаний.';
-  const r = evaluate(vacancy('Системный аналитик', desc, { work_format: 'remote', semantic_evidence: [{ criterion: 'tech_blocker', term: 'SAP', classification: 'optional', quote: 'SAP будет плюсом', confidence: 'high' }] }), AUDIT, NOW);
-  assert.equal(crit(r, 'tech_blockers').result, 'review');
+  const r = evaluate(vacancy('Системный аналитик', desc, { work_format: 'remote', notes: [{ criterion: 'tech_blocker', term: 'SAP', classification: 'optional', quote: 'SAP будет плюсом', confidence: 'high' }] }), AUDIT, NOW);
+  assert.equal(r.decision, 'needs_review');
+  assert.ok(r.review_reasons.includes('assessment-invalid'));
 });
 
 test('semantic evidence "optional" overrides a requirements-section position', () => {
   const desc = 'Требования:\nSAP — используется соседней командой, вам не понадобится.';
-  const r = evaluate(vacancy('Системный аналитик', desc, { work_format: 'remote', semantic_evidence: [{ criterion: 'tech_blocker', term: 'SAP', classification: 'context', quote: 'SAP — используется соседней командой', confidence: 'high' }] }), AUDIT, NOW);
+  const r = evaluate(vacancy('Системный аналитик', desc, { work_format: 'remote', notes: [{ criterion: 'tech_blocker', term: 'SAP', classification: 'context', quote: 'SAP — используется соседней командой', confidence: 'high' }] }), AUDIT, NOW);
   assert.equal(crit(r, 'tech_blockers').result, 'pass');
 });
 
@@ -199,23 +215,23 @@ test('english above profile -> review; work permit missing -> review', () => {
 // ---------- vacancy language ----------
 
 const LANG = normalizeProfile({ job_title: 'frontend developer', vacancy_languages: ['RU', 'en'] }).profile;
-const langOf = (title, desc) => crit(evaluate(vacancy(title, desc), LANG, NOW), 'language');
+const langOf = (title, desc, language = 'en') => crit(evaluate(vacancy(title, desc), LANG, NOW, { language }), 'language');
 
 test('language: skip when vacancy_languages is not configured', () => {
   assert.equal(crit(evaluate(vacancy('Frontend Developer', 'Wir suchen dich.'), AUDIT, NOW), 'language').result, 'skip');
 });
 
 test('language: German, French, Spanish texts are blocked by text language', () => {
-  const de = langOf('Frontend Developer (Vue.js)', 'Wir suchen einen Frontend Entwickler für unser Team. Du arbeitest mit Vue 3 und TypeScript und bist Teil eines agilen Teams, das an der Weiterentwicklung unserer Plattform arbeitet. Wir bieten dir flexible Arbeitszeiten und die Möglichkeit, remote zu arbeiten.');
+  const de = langOf('Frontend Developer (Vue.js)', 'Wir suchen einen Frontend Entwickler für unser Team. Du arbeitest mit Vue 3 und TypeScript und bist Teil eines agilen Teams, das an der Weiterentwicklung unserer Plattform arbeitet. Wir bieten dir flexible Arbeitszeiten und die Möglichkeit, remote zu arbeiten.', 'de');
   assert.equal(de.reason_code, 'vacancy-language:de');
-  const fr = langOf('Développeur Frontend', 'Nous recherchons un développeur frontend pour rejoindre notre équipe. Vous travaillerez avec Vue.js et participerez à la conception des interfaces de la plateforme. Le poste est en télétravail complet avec des réunions dans la semaine.');
+  const fr = langOf('Développeur Frontend', 'Nous recherchons un développeur frontend pour rejoindre notre équipe. Vous travaillerez avec Vue.js et participerez à la conception des interfaces de la plateforme. Le poste est en télétravail complet avec des réunions dans la semaine.', 'fr');
   assert.equal(fr.reason_code, 'vacancy-language:fr');
-  const es = langOf('Desarrollador Frontend', 'Buscamos un desarrollador frontend para nuestro equipo de producto. Trabajarás con Vue.js y colaborarás con el equipo de diseño para crear interfaces que los usuarios disfruten. Somos una empresa con trabajo remoto para toda la región.');
+  const es = langOf('Desarrollador Frontend', 'Buscamos un desarrollador frontend para nuestro equipo de producto. Trabajarás con Vue.js y colaborarás con el equipo de diseño para crear interfaces que los usuarios disfruten. Somos una empresa con trabajo remoto para toda la región.', 'es');
   assert.equal(es.reason_code, 'vacancy-language:es');
 });
 
 test('language: Russian and English texts pass, including heavy tech-term mixes', () => {
-  assert.equal(langOf('Frontend-разработчик (Vue 3)', 'Ищем frontend-разработчика в продуктовую команду. Стек: Vue 3, Pinia, Vite, TypeScript, REST API, Tailwind CSS. Удалённо, полная занятость.').result, 'pass');
+  assert.equal(langOf('Frontend-разработчик (Vue 3)', 'Ищем frontend-разработчика в продуктовую команду. Стек: Vue 3, Pinia, Vite, TypeScript, REST API, Tailwind CSS. Удалённо, полная занятость.', 'ru').result, 'pass');
   assert.equal(langOf('Frontend Developer', 'We are looking for a frontend developer to join our team. You will work with Vue 3 and Pinia on our checkout and payment flows. This is a fully remote role with flexible hours.').result, 'pass');
 });
 
@@ -249,7 +265,7 @@ test('language: optional foreign language, nationality and lowercase words do no
 });
 
 test('language: non-Latin scripts outside the list are blocked', () => {
-  assert.equal(langOf('Frontend Developer', 'Ֆրոնտենդ ծրագրավորող, աշխատանք հեռավար, Vue 3 փորձ առնվազն երկու տարի, թիմում աշխատելու հմտություններ').reason_code, 'vacancy-language:hy');
+  assert.equal(langOf('Frontend Developer', 'Ֆրոնտենդ ծրագրավորող, աշխատանք հեռավար, Vue 3 փորձ առնվազն երկու տարի, թիմում աշխատելու հմտություններ', 'hy').reason_code, 'vacancy-language:hy');
 });
 
 test('junior profile: senior grade only in normalized seniority (HireHi snippet) blocks', () => {
@@ -269,49 +285,26 @@ test('seniority: senior/lead titles block two grades below, adjacent grades pass
   assert.equal(expOf('Lead Frontend Developer', mid).reason_code, 'seniority-above-profile');
 });
 
-// ---------- LLM vetoes (downgrade only) ----------
-
-const VETO_PROFILE = normalizeProfile({ ...AUDIT, job_title: 'frontend developer', experience_level: 'junior', semantic_rules: ['Angular как основной стек, даже если сформулировано мягко'] }).profile;
-const VETO_TEXT = 'Senior Frontend Developer TypeScript / SolidJS. Основной стек — Angular и RxJS.';
-const vetoOf = (rule, action, quote) => ({ rule, action, quote, source_id: 'test_1' });
-const evalVeto = (vetoes, over = {}) => evaluate(vacancy('frontend developer typescript / solidjs', VETO_TEXT, { work_format: 'remote', ...over }), VETO_PROFILE, NOW, vetoes);
-
-test('veto: verified block turns pass into block with the quote kept for audit', () => {
-  assert.equal(evalVeto([]).decision, 'pass');
-  const r = evalVeto([vetoOf('experience_level', 'block', 'Senior Frontend Developer TypeScript')]);
-  assert.equal(r.decision, 'block');
-  assert.equal(r.blocked_reason, 'veto:experience_level');
-  assert.equal(r.vetoes_applied[0].quote, 'Senior Frontend Developer TypeScript');
-  assert.deepEqual(r.criteria.map(c => c.criterion), MANDATORY_CRITERIA);
+test('a verified semantic exclusion must name a profile rule and the right snapshot', () => {
+  const v = vacancy('Системный аналитик', 'Основной стек — Angular и RxJS.', { work_format: 'remote' });
+  const p = { ...AUDIT, semantic_rules: ['Angular как основной стек'] };
+  const rule = { criterion: 'semantic_rule', classification: 'violation', term: p.semantic_rules[0], quote: 'Основной стек — Angular' };
+  const check = over => evaluate(v, p, NOW, { evidence: [{ ...rule, ...over }] });
+  assert.equal(check({}).blocked_reason, 'semantic-rule:' + rule.term);
+  for (const over of [{ term: 'не задано' }, { quote: 'отсутствует' }, { snapshot_id: 'elsewhere' }, { classification: 'ambiguous' }]) {
+    assert.equal(check(over).decision, 'needs_review');
+  }
 });
 
-test('veto: review turns pass into needs_review; free-text semantic_rules are accepted', () => {
-  const r = evalVeto([vetoOf(VETO_PROFILE.semantic_rules[0], 'review', 'Основной стек — Angular и RxJS')]);
-  assert.equal(r.decision, 'needs_review');
-  assert.deepEqual(r.review_reasons, ['veto:' + VETO_PROFILE.semantic_rules[0]]);
+test('an invalid note cannot lift a hard block', () => {
+  const v = vacancy('Системный аналитик', 'Работа в офисе', { work_format: 'office' });
+  assert.equal(evaluate(v, AUDIT, NOW, { evidence: [{ criterion: 'role', classification: 'unknown', quote: 'x' }] }).blocked_reason, 'work-format-mismatch:office');
 });
 
-test('veto: never lifts or replaces a code block', () => {
-  const r = evalVeto([vetoOf('experience_level', 'review', 'Senior Frontend Developer')], { work_format: 'office' });
-  assert.equal(r.decision, 'block');
-  assert.equal(r.blocked_reason, 'work-format-mismatch:office');
-  assert.deepEqual(r.vetoes_applied, []);
-});
-
-test('veto: a quote not in the text or a rule not in the profile is rejected', () => {
-  const r = evalVeto([
-    vetoOf('experience_level', 'block', '5+ years of commercial experience'),
-    vetoOf('employer_exclusions', 'block', 'Senior Frontend Developer'),
-    vetoOf('свой критерий модели', 'block', 'Senior Frontend Developer'),
-    { ...vetoOf('experience_level', 'block', 'Senior Frontend Developer'), source_id: 'other_snapshot' },
-  ]);
-  assert.equal(r.decision, 'pass');
-  assert.deepEqual(r.vetoes_rejected.map(v => v.reason), ['quote-not-found', 'rule-not-in-profile', 'rule-not-in-profile', 'quote-not-found']);
-});
-
-test('veto: a quote from the listing snippet is verified', () => {
-  const r = evalVeto([vetoOf('experience_level', 'block', 'senior; удалённо')], { description_snippet: 'зп не указана; senior; удалённо' });
-  assert.equal(r.blocked_reason, 'veto:experience_level');
+test('optional evidence cannot cancel a separate explicit requirement', () => {
+  const v = vacancy('Системный аналитик', 'Обязателен опыт с SAP. Интеграция с SAP будет плюсом.', { work_format: 'remote' });
+  const note = { criterion: 'tech_blocker', term: 'SAP', classification: 'optional', quote: 'Интеграция с SAP будет плюсом.' };
+  assert.equal(evaluate(v, AUDIT, NOW, { evidence: [note] }).blocked_reason, 'blocker-tech:SAP');
 });
 
 // ---------- mirrors: aggregator cards and reposts need an open origin ----------

@@ -1,11 +1,12 @@
-import { norm, termRegex, rolePhraseRegex, sections, quote, closedMarker, OPTIONAL_MARKERS, NEGATION_MARKERS, REQUIRED_MARKERS } from './text.js';
+import { norm, termRegex, sections, quote, closedMarker, OPTIONAL_MARKERS, NEGATION_MARKERS, REQUIRED_MARKERS } from './text.js';
 import { assessFreshness } from './freshness.js';
 import { checkSalary } from './salary.js';
 import { normCompany } from './dedup.js';
 import { sourceIdOf } from './normalize.js';
+import { verifyAssessment } from './assessment.js';
 
 // Every evaluation produces exactly one result per criterion, in this order.
-export const MANDATORY_CRITERIA = Object.freeze(['experience', 'role', 'geo', 'work_format', 'salary', 'global_blockers', 'tech_blockers', 'freshness', 'history', 'work_permit', 'english', 'language']);
+export const MANDATORY_CRITERIA = Object.freeze(['experience', 'role', 'geo', 'work_format', 'salary', 'global_blockers', 'tech_blockers', 'freshness', 'history', 'work_permit', 'english', 'language', 'assessment', 'response_route']);
 
 const res = (criterion, result, reason_code, extra = {}) => ({ criterion, result, reason_code, evidence: null, source_id: null, complete: true, ...extra });
 
@@ -23,13 +24,7 @@ const isTemplateDescription = s => {
 export const docsOf = (o, p) => {
   const aggregators = p ? aggregatorSources(p) : new Set();
   const descriptionOf = s => (s.description == null || (p && !s.description_from_origin && isMirror(s, aggregators) && isTemplateDescription(s)) ? null : norm(s.description));
-  return (o.snapshots?.length ? o.snapshots : [o]).map(s => ({ id: s.id, title: norm(s.title), description: descriptionOf(s), snippet: s.description_snippet == null ? null : norm(s.description_snippet), evidence: s.semantic_evidence || [] }));
-};
-
-const flat = s => norm(s).toLowerCase().replace(/\s+/g, ' ');
-export const quoteVerified = (d, e) => {
-  const q = flat(e.quote).replace(/^…|…$/g, '');
-  return q.length > 0 && flat(`${d.title}\n${d.description || ''}`).includes(q);
+  return (o.snapshots?.length ? o.snapshots : [o]).map(s => ({ id: s.snapshot_id || s.id, title: norm(s.title), description: descriptionOf(s), snippet: s.description_snippet == null ? null : norm(s.description_snippet), evidence: [] }));
 };
 
 function findTerm(docs, term, { titles = true, descriptions = true } = {}) {
@@ -41,18 +36,6 @@ function findTerm(docs, term, { titles = true, descriptions = true } = {}) {
     }
   }
   return hits;
-}
-
-// LLM evidence is accepted only if its quote really occurs in the snapshot text.
-function verifiedEvidence(docs, criterion, term) {
-  const out = [];
-  for (const d of docs) {
-    for (const e of d.evidence) {
-      if (e.criterion !== criterion || norm(e.term).toLowerCase() !== norm(term).toLowerCase()) continue;
-      out.push({ ...e, source_id: d.id, verified: quoteVerified(d, e) });
-    }
-  }
-  return out;
 }
 
 function sectionAt(hit) {
@@ -125,23 +108,32 @@ function experience(o, p, docs) {
   return res('experience', p.experience_level || p.experience_years != null ? 'pass' : 'skip', p.experience_level || p.experience_years != null ? 'experience-ok' : 'experience-not-configured');
 }
 
-function role(o, p, docs) {
+function role(o, p, docs, a) {
   for (const r of p.role_exclusions || []) {
-    for (const d of docs) if (d.title && termRegex(r).test(d.title)) return res('role', 'block', 'role-excluded:' + r, { evidence: d.title, source_id: d.id });
+    for (const d of docs) if (termRegex(r).test(d.title)) return res('role', 'block', 'role-excluded:' + r, { evidence: d.title, source_id: d.id });
   }
-  const phrases = [...(p.keywords || []), ...(p.job_title ? [p.job_title] : []), ...(p.role_aliases || [])];
-  if (!phrases.length) return res('role', 'skip', 'role-not-configured');
-  const regs = phrases.map(rolePhraseRegex);
-  for (const d of docs) if (d.title && regs.some(r => r.test(d.title))) return res('role', 'pass', 'role-match', { evidence: d.title, source_id: d.id });
-  // Posts without a title: the role may be named in the text; this is not proof, so review.
-  const untitled = docs.filter(d => !d.title);
-  for (const d of untitled) {
-    const head = (d.description || '').slice(0, 500);
-    const r = regs.find(x => x.test(head));
-    if (r) return res('role', 'review', 'role-inferred-from-text', { evidence: quote(head, head.search(r), 30), source_id: d.id });
-  }
-  if (untitled.length === docs.length) return res('role', 'review', 'role-unknown-no-title', { complete: false });
-  return res('role', 'block', 'role-mismatch', { evidence: docs.find(d => d.title)?.title || null });
+  if (a.reason) return res('role', 'skip', 'role-unassessed');
+  const e = a.evidence.find(e => e.criterion === 'role');
+  const basis = { evidence: e?.quote || null, source_id: e?.snapshot_id || null };
+  if (a.role === 'mismatch') return res('role', 'block', 'role-mismatch', basis);
+  if (a.role === 'match') return res('role', 'pass', 'role-match', basis);
+  return res('role', 'review', 'role-' + a.role, { ...basis, complete: a.role !== 'unknown' });
+}
+
+function assessment(a) {
+  if (a.reason) return res('assessment', 'review', a.reason, { complete: false });
+  const rules = a.evidence.filter(e => e.criterion === 'semantic_rule');
+  const violation = rules.find(e => e.classification === 'violation');
+  if (violation) return res('assessment', 'block', 'semantic-rule:' + violation.term, { evidence: violation.quote, source_id: violation.snapshot_id });
+  if (rules.length) return res('assessment', 'review', 'semantic-uncertain:' + rules[0].term, { evidence: rules[0].quote });
+  return res('assessment', a.requirements === 'match' ? 'pass' : 'review', 'requirements-' + a.requirements, { evidence: a.summary });
+}
+
+function responseRoute(o) {
+  const contact = (o.contacts || []).some(c => c.value?.trim());
+  if (contact && o.response_route !== 'unknown') return res('response_route', 'pass', 'contact');
+  if (o.response_route === 'page' && (o.url || o.post_url || o.tg_message_link || o.origin?.url)) return res('response_route', 'pass', 'page');
+  return res('response_route', 'review', 'route-unknown', { complete: false });
 }
 
 const RU_ONLY = /удал[её]нн?(?:о|ая\s+работа)\s+(?:по|из|в)\s+(?:Росси|РФ)|на\s+территории\s+(?:РФ|России|Российской)|работ\p{L}*\s+в\s+РФ|только\s+(?:в|из|по)\s+(?:РФ|России)|резидент\p{L}*\s+(?:РФ|России)|только\s+для\s+граждан\s+(?:РФ|России)|только\s+граждан\p{L}*\s+(?:РФ|России)|(?<![\p{L}])РФ\s*\/\s*РБ|удал[её]нка\s*[·•|,]\s*Росси/giu;
@@ -238,7 +230,8 @@ function salary(o, p) {
 
 function globalBlockers(o, p, docs) {
   for (const e of p.employer_exclusions || []) {
-    if (o.company && normCompany(o.company) === normCompany(e)) return res('global_blockers', 'block', 'employer-excluded:' + e, { evidence: o.company, source_id: o.id });
+    const excluded = (o.snapshots || [o]).find(s => s.company && normCompany(s.company) === normCompany(e));
+    if (excluded) return res('global_blockers', 'block', 'employer-excluded:' + e, { evidence: excluded.company, source_id: excluded.id });
   }
   const list = p.user_blockers_global || [];
   if (!list.length && !(p.employer_exclusions || []).length) return res('global_blockers', 'skip', 'global-blockers-not-configured');
@@ -269,12 +262,11 @@ function techBlockers(o, p, docs) {
   }
   const ambiguous = [];
   for (const t of list) {
-    const ev = verifiedEvidence(docs, 'tech_blocker', t);
-    const usable = ev.filter(e => e.verified);
-    if (ev.some(e => !e.verified)) ambiguous.push({ term: t, reason: 'evidence-quote-not-found' });
+    const usable = docs.flatMap(d => d.evidence.filter(e => e.criterion === 'tech_blocker' && e.term.toLowerCase() === t.toLowerCase())
+      .map(e => ({ ...e, source_id: d.id })));
     const req = usable.find(e => e.classification === 'required');
-    if (req && req.confidence !== 'low') return res('tech_blockers', 'block', 'blocker-tech:' + t, { evidence: req.quote, source_id: req.source_id });
-    if (req || usable.some(e => ['ambiguous', 'unknown'].includes(e.classification))) ambiguous.push({ term: t, reason: 'semantic-ambiguous' });
+    if (req) return res('tech_blockers', 'block', 'blocker-tech:' + t, { evidence: req.quote, source_id: req.source_id });
+    if (usable.some(e => e.classification === 'ambiguous')) ambiguous.push({ term: t, reason: 'semantic-ambiguous' });
 
     const hits = findTerm(docs, t);
     const classes = hits.map(h => {
@@ -329,7 +321,9 @@ function freshness(o, p, now) {
   if (gap) return res('freshness', 'review', gap, { ...extra, complete: false });
   if (f.age_status === 'invalid') return res('freshness', 'review', 'date-invalid', extra);
   if (f.age_status === 'unknown') return res('freshness', 'review', 'publication-date-unknown', { ...extra, complete: false });
-  if (f.availability_status === 'unavailable') return res('freshness', 'review', 'page-unavailable', extra);
+  const verifiedOrigin = (o.snapshots || [o]).some(s => s.origin?.url && s.origin.page_status === 'ok' && !s.origin.closed_signal);
+  if (f.availability_status === 'unknown' && !verifiedOrigin) return res('freshness', 'review', 'page-unchecked', { ...extra, complete: false });
+  if (f.availability_status === 'unavailable' && !verifiedOrigin) return res('freshness', 'review', 'page-unavailable', extra);
   return res('freshness', 'pass', 'fresh', extra);
 }
 
@@ -384,45 +378,7 @@ function english(o, p, docs) {
     : res('english', 'pass', 'english-ok', { evidence, source_id });
 }
 
-// Latin-script languages are told apart by function words; tech terms are never in these lists.
-const STOPWORDS = Object.fromEntries(Object.entries({
-  en: 'the and with for you we our your are will to of is be this that from have or on',
-  de: 'der die das und mit für wir sie ist ein eine zu von auf bei dich deine ihre oder nicht auch über sind werden',
-  fr: 'le la les et des une pour avec nous vous est dans sur du au vos votre notre',
-  es: 'el los las con para una del que por somos nuestro nuestra como',
-  pt: 'os com para uma do da dos das que em você nosso nossa não',
-  it: 'il gli della delle con per una che sono nostro nostra di è',
-  nl: 'het een met voor wij jij je van op zijn ons onze niet',
-  pl: 'się jest oraz dla nie jako przez który będzie na',
-  tr: 've bir ile için bu olarak olan çok',
-}).map(([lang, words]) => [lang, new Set(words.split(' '))]));
-
-const SCRIPTS = {
-  ar: /\p{Script=Arabic}/gu, he: /\p{Script=Hebrew}/gu, zh: /\p{Script=Han}/gu, ja: /[\p{Script=Hiragana}\p{Script=Katakana}]/gu,
-  ko: /\p{Script=Hangul}/gu, hy: /\p{Script=Armenian}/gu, ka: /\p{Script=Georgian}/gu, el: /\p{Script=Greek}/gu,
-  th: /\p{Script=Thai}/gu, hi: /\p{Script=Devanagari}/gu,
-};
-
-// Share of the text per language; 'und' = Latin text without recognisable function words.
-function languageShares(text) {
-  const letters = (text.match(/\p{L}/gu) || []).length;
-  if (letters < 40) return null;
-  const count = re => (text.match(re) || []).length;
-  const shares = {};
-  const cyr = count(/\p{Script=Cyrillic}/gu);
-  if (cyr) shares[count(/[іїєґІЇЄҐ]/gu) >= 3 ? 'uk' : 'ru'] = cyr / letters;
-  for (const [lang, re] of Object.entries(SCRIPTS)) { const n = count(re); if (n) shares[lang] = n / letters; }
-  const latin = count(/\p{Script=Latin}/gu) / letters;
-  if (latin) {
-    const words = text.toLowerCase().match(/\p{L}+/gu) || [];
-    const hits = Object.fromEntries(Object.keys(STOPWORDS).map(l => [l, words.filter(w => STOPWORDS[l].has(w)).length]));
-    const total = Object.values(hits).reduce((a, n) => a + n, 0);
-    if (total < 3) shares.und = latin;
-    else for (const [l, n] of Object.entries(hits)) if (n) shares[l] = (shares[l] || 0) + latin * n / total;
-  }
-  return shares;
-}
-
+// Retain explicit language requirements. The agent identifies the primary language.
 const LANGUAGE_NAMES = {
   de: ['German', 'Deutsch', 'немецк'], fr: ['French', 'Français', 'французск'], es: ['Spanish', 'Español', 'испанск'],
   pt: ['Portuguese', 'Português', 'португальск'], it: ['Italian', 'Italiano', 'итальянск'], nl: ['Dutch', 'Nederlands', 'нидерландск', 'голландск'],
@@ -474,65 +430,34 @@ function language(o, p, docs) {
       }
     }
   }
-  const titleOnly = docs.every(d => d.description == null);
-  const shares = languageShares(docs.map(d => `${d.title}\n${d.description || ''}`).join('\n'));
-  if (!shares) return res('language', 'pass', titleOnly ? 'checked-title-only' : 'language-not-detected', { complete: !titleOnly });
-  const [top, topShare] = Object.entries(shares).sort((a, b) => b[1] - a[1])[0];
-  const allowedShare = Math.max(0, ...allowed.map(l => shares[l] || 0));
-  if (top === 'und' || allowed.includes(top) || allowedShare >= topShare * 0.3) {
-    return res('language', 'pass', top === 'und' && !allowedShare ? 'language-not-detected' : 'vacancy-language-ok', { evidence: top, complete: !titleOnly });
-  }
-  return res('language', 'block', 'vacancy-language:' + top, { evidence: docs.find(d => d.description)?.description.slice(0, 120) || docs[0].title, source_id: o.id });
+  const evidence = docs.flatMap(d => d.evidence.filter(e => e.criterion === 'language'));
+  const foreignRequired = evidence.find(e => e.classification === 'required' && !allowed.includes(e.term));
+  const primary = evidence.filter(e => e.classification === 'primary');
+  if (foreignRequired) return res('language', 'block', 'language-required:' + foreignRequired.term, { evidence: foreignRequired.quote });
+  if (!primary.length) return res('language', 'review', 'language-unknown', { complete: false });
+  if (primary.some(e => allowed.includes(e.term))) return res('language', 'pass', 'vacancy-language-ok');
+  return res('language', 'block', 'vacancy-language:' + primary[0].term, { evidence: primary[0].quote });
 }
 
-// ---------- LLM vetoes (downgrade only) ----------
-
-// Profile fields the LLM may apply by meaning, besides the free-text `semantic_rules`.
-export const VETO_PROFILE_FIELDS = Object.freeze(['role_exclusions', 'experience_level', 'user_blockers_tech', 'user_blockers_global', 'geo_exclusions', 'work_format']);
-const configured = v => (Array.isArray(v) ? v.length > 0 : v != null && v !== '');
-const vetoRules = p => new Set([...(p.semantic_rules || []), ...VETO_PROFILE_FIELDS.filter(f => configured(p[f]))]);
-
-// vetoes: [{ rule, action, quote, source_id }]. Accepted only for a profile rule and a quote found verbatim in that snapshot.
-function checkVetoes(docs, p, vetoes) {
-  const rules = vetoRules(p), applied = [], rejected = [];
-  for (const v of vetoes) {
-    const d = docs.find(x => x.id === v.source_id);
-    const q = flat(v.quote).replace(/^…|…$/g, '');
-    if (!rules.has(v.rule)) rejected.push({ ...v, reason: 'rule-not-in-profile' });
-    else if (!d || !q || !flat(`${d.title}\n${d.description || ''}\n${d.snippet || ''}`).includes(q)) rejected.push({ ...v, reason: 'quote-not-found' });
-    else applied.push(v);
-  }
-  return { applied, rejected };
-}
-
-// ---------- entry point ----------
-
-// o: an opportunity from dedupVacancies() (or a normalized vacancy). p: normalized profile (scripts/profile.js).
-// vetoes can only turn pass/needs_review into needs_review/block; they never lift a block.
-export function evaluate(o, p, now = new Date(), vetoes = []) {
+export function evaluate(o, p, now = new Date(), input) {
   const docs = docsOf(o, p);
+  const a = verifyAssessment(o, p, docs, input);
+  for (const d of docs) d.evidence = a.evidence.filter(e => e.snapshot_id === d.id);
   const criteria = [
-    experience(o, p, docs), role(o, p, docs), geo(o, p, docs), workFormat(o, p, docs), salary(o, p),
+    experience(o, p, docs), role(o, p, docs, a), geo(o, p, docs), workFormat(o, p, docs), salary(o, p),
     globalBlockers(o, p, docs), techBlockers(o, p, docs), freshness(o, p, now), history(o),
-    workPermit(o, p, docs), english(o, p, docs), language(o, p, docs),
+    workPermit(o, p, docs), english(o, p, docs), language(o, p, docs), assessment(a), responseRoute(o),
   ];
-  if (!docs.some(d => d.description?.trim())) {
-    const c = criteria.find(x => x.criterion === 'tech_blockers');
-    if (c.result !== 'block') Object.assign(c, res('tech_blockers', 'review', 'description-missing', { complete: false }));
-  }
   const blocks = criteria.filter(c => c.result === 'block');
-  const reviews = criteria.filter(c => c.result === 'review' || !c.complete);
-  const { applied, rejected } = checkVetoes(docs, p, vetoes);
-  const vetoBlocks = blocks.length ? [] : applied.filter(v => v.action === 'block');
-  const vetoReviews = blocks.length || vetoBlocks.length ? [] : applied.filter(v => v.action === 'review');
-  const decision = blocks.length || vetoBlocks.length ? 'block' : reviews.length || vetoReviews.length ? 'needs_review' : 'pass';
+  const review = criteria.filter(c => c.result === 'review' || !c.complete).map(c => c.reason_code);
+  if (!docs.some(d => d.description?.trim())) review.push('description-missing');
+  if (o.conflicts?.some(x => ['salary', 'work_format', 'company'].includes(x.field)
+      && new Set(x.values.map(v => v.value).filter(v => v !== 'unknown')).size > 1)) review.push('source-conflict');
   return {
-    decision,
-    blocked_reason: blocks[0]?.reason_code || (vetoBlocks.length ? 'veto:' + vetoBlocks[0].rule : null),
-    review_reasons: [...reviews.map(c => c.reason_code), ...vetoReviews.map(v => 'veto:' + v.rule)],
-    criteria,
-    vetoes_applied: [...vetoBlocks, ...vetoReviews],
-    vetoes_rejected: rejected,
+    decision: blocks.length ? 'block' : review.length ? 'needs_review' : 'pass',
+    blocked_reason: blocks[0]?.reason_code || null,
+    review_reasons: [...new Set(review)],
+    criteria, evidence: a.evidence, assessment_summary: a.summary || null,
     evaluated_at: now.toISOString(),
   };
 }

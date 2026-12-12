@@ -1,13 +1,13 @@
 [
   {
-    "platform": "hh.ru", "id": "1001", "url": "https://hh.ru/vacancy/1001?utm_source=tg",
+    "platform": "hh.ru", "id": "1001", "response_route": "page", "url": "https://hh.ru/vacancy/1001?utm_source=tg",
     "title": "Системный аналитик", "company": "ООО «Альфа»", "work_format": "remote",
     "salary_min": 300000, "salary_max": 400000, "salary_currency": "RUR", "salary_period": "month",
     "published_at": "2026-12-08T09:00:00Z", "page_status": "ok",
     "full_description": "Требования:\nОпыт системного анализа от 4 лет.\nBPMN, UML, REST.\n\nУсловия:\nУдалённо, из любой точки."
   },
   {
-    "platform": "hh.ru", "id": "1001", "url": "https://hh.ru/vacancy/1001?utm_source=tg",
+    "platform": "hh.ru", "id": "1001", "response_route": "page", "url": "https://hh.ru/vacancy/1001?utm_source=tg",
     "title": "Системный аналитик", "company": "ООО «Альфа»", "work_format": "remote",
     "salary_min": 300000, "salary_max": 400000, "salary_currency": "RUR", "salary_period": "month",
     "published_at": "2026-12-08T09:00:00Z", "page_status": "ok",
@@ -49,7 +49,7 @@
     "full_description": "Ищем системного аналитика в финтех-команду. Удалённо, из любой точки. Пишите @hr_maria."
   },
   {
-    "platform": "threads", "post_url": "https://www.threads.com/@hr_anna/post/C1abcXYZ",
+    "platform": "threads", "page_status": "ok", "response_route": "contact", "contacts": [{"type":"telegram","value":"@team"}], "post_url": "https://www.threads.com/@hr_anna/post/C1abcXYZ",
     "posted_date": "2026-12-07T12:00:00Z", "title": "Product analyst", "work_format": "remote",
     "full_description": "Remote. We need a product analyst for a B2B SaaS. SQL, A/B tests."
   },

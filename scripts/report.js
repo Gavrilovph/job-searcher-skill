@@ -36,7 +36,13 @@ const LABELS = {
   'possible-duplicate': 'возможный дубль', 'work-permit-required': 'нужно разрешение на работу',
   'english-above-profile': 'нужен английский', 'experience-above-profile': 'требуемый опыт выше',
   'vacancy-language': 'язык вакансии', 'language-required': 'требуется язык',
-  'seniority-above-profile': 'грейд выше профиля', veto: 'по правилу профиля (модель)',
+  'seniority-above-profile': 'грейд выше профиля', 'semantic-rule': 'по правилу профиля',
+  'assessment-missing': 'нет оценки агента', 'assessment-invalid': 'оценка не подтверждена', 'assessment-stale': 'оценка устарела',
+  'assessment-unsubstantiated': 'нет цитаты из описания', 'role-adjacent': 'смежная роль', 'role-unknown': 'роль не определена',
+  'requirements-unknown': 'требования неясны', 'requirements-partial': 'частичное соответствие требованиям',
+  'requirements-mismatch': 'проверить соответствие требованиям', 'route-unknown': 'маршрут отклика не определён',
+  'language-unknown': 'язык не подтверждён', 'page-unchecked': 'страница не проверена',
+  'semantic-uncertain': 'проверить правило', 'source-conflict': 'данные источников расходятся',
 };
 export const labelOf = code => {
   const i = code.indexOf(':');
@@ -44,12 +50,11 @@ export const labelOf = code => {
   return (LABELS[head] || head) + (tail ? `: ${tail}` : '');
 };
 
-// A veto reason is shown with its verified quote, so every LLM downgrade can be checked from the report.
 const reasonOf = (r, code) => {
-  const v = code.startsWith('veto:') && (r.evaluation.vetoes_applied || []).find(x => 'veto:' + x.rule === code);
-  return v ? `${labelOf(code)} — «${v.quote}»` : labelOf(code);
+  const c = r.evaluation.criteria.find(c => c.reason_code === code);
+  return (code === 'role-mismatch' || code.startsWith('semantic-rule:')) && c?.evidence
+    ? labelOf(code) + ' — «' + c.evidence + '»' : labelOf(code);
 };
-
 
 const cell = s => String(s ?? '—').replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim() || '—';
 const link = (text, url) => (url ? `[${cell(text).replace(/[[\]]/g, '\\$&')}](${url})` : cell(text));

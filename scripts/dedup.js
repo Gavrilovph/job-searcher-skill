@@ -265,7 +265,8 @@ export function dedupVacancies(vacancies, history = [], links = { same: [], diff
     const sorted = [...members].sort(cmpRank);
     const rep = sorted[0];
     const keys = [...new Set(members.flatMap(m => keysOf.get(m.id)))].sort();
-    const snapshots = sorted.flatMap(m => [m, ...(extraSnapshots.get(m.id) || [])]);
+    const snapshots = sorted.flatMap(m => [m, ...(extraSnapshots.get(m.id) || [])].map((v, i) =>
+      i ? { ...v, snapshot_id: v.id + '#' + (i + 1) } : v));
     const pubs = snapshots.map(m => m.published_at).filter(Boolean).sort();
     const reposts = snapshots.map(m => m.source_posted_at).filter(Boolean).sort();
     const matched = [...new Set(keys.flatMap(k => byKey.get(k) || []))];

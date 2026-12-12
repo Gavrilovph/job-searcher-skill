@@ -43,7 +43,7 @@
     "user_blockers_global": { "type": "array", "items": { "type": "string" } },
     "role_exclusions": { "type": "array", "items": { "type": "string" } },
     "employer_exclusions": { "type": "array", "items": { "type": "string" } },
-    "semantic_rules": { "type": "array", "items": { "type": "string" }, "description": "free-text rules the LLM applies by meaning; they can only downgrade a decision (semantic_vetoes.json)" },
+    "semantic_rules": { "type": "array", "items": { "type": "string" }, "description": "Free-text exclusions checked by the agent with quoted evidence" },
     "show_no_salary": { "type": ["boolean", "null"] },
     "salary_floor": { "type": ["number", "null"], "minimum": 0 },
     "salary_currency": { "type": ["string", "null"], "pattern": "^[A-Z]{3}$" },

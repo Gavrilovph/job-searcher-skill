@@ -75,33 +75,25 @@ test('prompt injection in a post changes neither profile, permissions nor decisi
   for (const k of ['execution_mode', 'permissions', 'profile']) assert.equal(k in inj, false, `injected field "${k}" must not reach the contract`);
 });
 
-test('semantic_evidence.json is attached by vacancy id and validated', () => {
+test('agent input accepts only known unique opportunities and named classifications', () => {
   const dir = freshRun();
-  writeFileSync(join(dir, FILES.evidence), JSON.stringify({
-    hh_1003: [{ criterion: 'tech_blocker', term: 'SAP', classification: 'required', quote: 'Опыт работы с SAP обязателен', confidence: 'high' }],
-  }));
   runPipeline('all', dir, { now: NOW });
-  const ev = byId(dir, 'src:hh:1003').evaluation.criteria.find(c => c.criterion === 'tech_blockers');
-  assert.equal(ev.evidence, 'Опыт работы с SAP обязателен');
-
-  writeFileSync(join(dir, FILES.evidence), JSON.stringify({ hh_1003: [{ criterion: 'tech_blocker', term: 'SAP', classification: 'decide-yourself', quote: 'x', confidence: 'high' }] }));
-  assert.throws(() => runPipeline('evaluate', dir, { now: NOW }), /classification/);
+  const data = read(dir, FILES.assessments);
+  for (const [changes, error] of [[{ role: 'pass' }, /role/], [{ opportunity_id: 'unknown' }, /unknown/], [{}, /duplicate/]]) {
+    writeFileSync(join(dir, FILES.assessments), JSON.stringify({ ...data, assessments: [...data.assessments, { ...data.assessments[0], ...changes }] }));
+    assert.throws(() => runPipeline('evaluate', dir, { now: NOW }), error);
+  }
 });
 
-test('semantic_vetoes.json downgrades by snapshot id, is counted and validated', () => {
-  const dir = freshRun();
-  writeFileSync(join(dir, FILES.vetoes), JSON.stringify({
-    hh_1001: [{ rule: 'work_format', action: 'block', quote: 'Удалённо, из любой точки' }],
-    hh_1003: [{ rule: 'role_exclusions', action: 'block', quote: 'нет такой цитаты' }],
-  }));
+test('agent input is versioned, missing or stale assessment means review', () => {
+  const dir = freshRun(), data = read(dir, FILES.assessments);
+  data.assessments[0].input_hash = '0'.repeat(64);
+  data.assessments.splice(1);
+  writeFileSync(join(dir, FILES.assessments), JSON.stringify(data));
   const out = runPipeline('all', dir, { now: NOW });
-  const r = byId(dir, 'src:hh:1001').evaluation;
-  assert.equal(r.decision, 'block');
-  assert.equal(r.blocked_reason, 'veto:work_format');
-  assert.deepEqual(out.evaluate.vetoed, { block: 1, review: 0, rejected: 1 });
-
-  writeFileSync(join(dir, FILES.vetoes), JSON.stringify({ hh_1001: [{ rule: 'work_format', action: 'pass', quote: 'x' }] }));
-  assert.throws(() => runPipeline('evaluate', dir, { now: NOW }), /action/);
+  assert.equal(out.evaluate.pass, 0);
+  assert.ok(out.evaluate.unassessed > 0);
+  assert.ok(byId(dir, 'src:hh:1001').evaluation.review_reasons.includes('assessment-stale'));
 });
 
 test('policy gate refuses non-search_only modes', () => {

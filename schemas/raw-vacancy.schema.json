@@ -47,7 +47,6 @@
       "evidence": { "type": ["string", "null"] },
       "verified_at": { "type": ["string", "number", "null"] }
     } },
-    "semantic_evidence": { "type": ["array", "null"] },
     "raw": { "type": ["object", "null"] }
   }
 }

@@ -2,7 +2,7 @@
   "$id": "vacancy",
   "description": "Normalized vacancy (output of normalize.js, input of dedup/evaluate). Every timestamp has one meaning; see references/freshness.md.",
   "type": "object",
-  "required": ["schema_version", "id", "source_id", "source_vacancy_id", "source_kind", "title", "discovered_at", "work_format", "date_issues", "availability", "contacts", "semantic_evidence"],
+  "required": ["schema_version", "id", "source_id", "source_vacancy_id", "source_kind", "title", "discovered_at", "work_format", "date_issues", "availability", "contacts"],
   "properties": {
     "schema_version": { "const": 1 },
     "id": { "type": "string", "minLength": 3 },
@@ -55,20 +55,6 @@
       "verified_at": { "type": ["string", "null"], "format": "date-time" }
     } },
     "requirements": { "type": "object" },
-    "semantic_evidence": { "type": "array", "items": { "$ref": "#/$defs/evidence" } },
     "raw": { "type": ["object", "null"] }
-  },
-  "$defs": {
-    "evidence": {
-      "type": "object",
-      "required": ["criterion", "term", "classification", "quote"],
-      "properties": {
-        "criterion": { "enum": ["tech_blocker", "global_blocker", "geo", "work_format", "experience", "english", "work_permit", "role", "skill"] },
-        "term": { "type": "string" },
-        "classification": { "enum": ["required", "optional", "negated", "ambiguous", "unknown", "context"] },
-        "quote": { "type": "string" },
-        "confidence": { "enum": ["high", "medium", "low"] }
-      }
-    }
   }
 }

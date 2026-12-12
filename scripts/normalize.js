@@ -194,7 +194,6 @@ export function normalizeVacancy(raw, { now = new Date(), index = 0 } = {}) {
       work_permit_countries: raw.work_permit_countries_required ?? null,
       seniority: raw.seniority ?? seniorityFromSnippet(raw.description_snippet),
     },
-    semantic_evidence: raw.semantic_evidence || [],
     raw: raw.raw ?? null,
   };
   return assertValid('vacancy', vacancy);

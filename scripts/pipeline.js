@@ -19,6 +19,7 @@ import { loadSources, saveSources, scanPlan, reconcileLedger, applyLedger, recor
 import { runMetrics, aggregateMetrics, journalEntry } from './metrics.js';
 import { setting } from './config.js';
 import { loadFeedback, addFeedback, activeFeedback, feedbackEffects } from './feedback.js';
+import { assessmentHash, indexAssessments } from './assessment.js';
 import { rankResult } from './rank.js';
 import { closedMarker } from './text.js';
 
@@ -28,8 +29,7 @@ export const FILES = Object.freeze({
   raw: 'raw_vacancies.json',
   normalized: 'normalized_vacancies.json',
   opportunities: 'opportunities.json',
-  evidence: 'semantic_evidence.json',
-  vetoes: 'semantic_vetoes.json',
+  assessments: 'assessments.json',
   filtered: 'filtered_vacancies.json',
   enrichment: 'enrichment_queue.json',
   ledger: 'sources_ledger.json',
@@ -186,14 +186,12 @@ export function stepDedup(dir, { now, policy, profile }) {
   const { vacancies } = readJson(dir, FILES.normalized);
   vacancies.forEach(v => assertValid('vacancy', v));
   const { opportunities, stats } = groupRun(dir, profile, vacancies);
+  for (const o of opportunities) {
+    o.input_hash = assessmentHash(o, profile);
+    o.assessment_required = !precheck(o, profile, now);
+  }
   writeJson(dir, FILES.opportunities, { schema_version: 1, generated_at: now.toISOString(), policy, stats, opportunities });
   return stats;
-}
-
-// semantic_evidence.json (optional, written by the LLM): { "<vacancy id>": [evidence, ...] }.
-function attachEvidence(opportunity, evidence) {
-  const add = s => (evidence[s.id] ? assertValid('vacancy', { ...s, semantic_evidence: [...s.semantic_evidence, ...evidence[s.id]] }) : s);
-  return { ...add(opportunity), snapshots: opportunity.snapshots.map(add) };
 }
 
 const countBy = list => list.reduce((acc, k) => ({ ...acc, [k]: (acc[k] || 0) + 1 }), {});
@@ -201,30 +199,20 @@ const countBy = list => list.reduce((acc, k) => ({ ...acc, [k]: (acc[k] || 0) + 
 export function stepEvaluate(dir, { now, policy, profile }) {
   const { opportunities } = readJson(dir, FILES.opportunities);
   opportunities.forEach(o => o.snapshots.forEach(s => assertValid('vacancy', s)));
-  const evidence = optional(dir, FILES.evidence, {});
-  const evidenceErrors = Object.values(evidence).flat().flatMap(e => validate(loadSchema('vacancy').$defs.evidence, e, loadSchema('vacancy')));
-  if (evidenceErrors.length) throw new Error(`${FILES.evidence}: ${evidenceErrors.map(e => `${e.path} ${e.message}`).join('; ')}`);
-  // semantic_vetoes.json (optional, written by the LLM after the first evaluate): { "<snapshot id>": [veto, ...] }.
-  const vetoes = optional(dir, FILES.vetoes, {});
-  const vetoErrors = Object.entries(vetoes).flatMap(([id, list]) => (Array.isArray(list) ? list : [list]).flatMap((v, i) => validate(loadSchema('veto'), v, loadSchema('veto'), `$["${id}"][${i}]`)));
-  if (vetoErrors.length) throw new Error(`${FILES.vetoes}: ${vetoErrors.map(e => `${e.path} ${e.message}`).join('; ')}`);
-
+  const assessments = indexAssessments(optional(dir, FILES.assessments, { schema_version: 1, assessments: [] }), opportunities);
   const { examples } = feedbackEffects(loadFeedback(dataDirOf(dir)));
   const results = opportunities.map(o => {
-    const opp = attachEvidence(o, evidence);
-    const oppVetoes = opp.snapshots.flatMap(s => (vetoes[s.id] || []).map(v => ({ ...v, source_id: s.id })));
-    const r = { ...opp, evaluation: evaluate(opp, profile, now, oppVetoes) };
+    const r = { ...o, evaluation: evaluate(o, profile, now, assessments.get(o.opportunity_id)) };
     return { ...r, ranking: rankResult(r, profile, examples) };
   });
   const decisions = results.map(r => r.evaluation);
-  const applied = decisions.flatMap(d => d.vetoes_applied);
   const summary = {
     total: results.length,
     pass: 0, needs_review: 0, block: 0, ...countBy(decisions.map(d => d.decision)),
     blocked_reasons: countBy(decisions.filter(d => d.blocked_reason).map(d => d.blocked_reason)),
     review_reasons: countBy(decisions.flatMap(d => d.review_reasons)),
     readiness: countBy(results.filter(r => r.ranking).map(r => r.ranking.readiness)),
-    vetoed: { block: applied.filter(v => v.action === 'block').length, review: applied.filter(v => v.action === 'review').length, rejected: decisions.flatMap(d => d.vetoes_rejected).length },
+    unassessed: results.filter(r => r.assessment_required && r.evaluation.review_reasons.some(c => c.startsWith('assessment-'))).length,
   };
   writeJson(dir, FILES.filtered, { schema_version: 1, generated_at: now.toISOString(), policy, summary, results });
   return summary;

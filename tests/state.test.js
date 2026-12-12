@@ -15,7 +15,7 @@ const LATER = new Date('2026-12-10T13:00:00Z');
 
 function newRun(dataDir = mkdtempSync(join(tmpdir(), 'jss-data-')), now = NOW) {
   const { run_dir, run_id } = runDataCommand('init', dataDir, { now });
-  for (const f of ['profile.snapshot.json', 'raw_vacancies.json', 'sources_ledger.json', 'apply_results.json']) cpSync(join(FIXTURE, f), join(run_dir, f));
+  for (const f of ['profile.snapshot.json', 'raw_vacancies.json', 'assessments.json', 'sources_ledger.json', 'apply_results.json']) cpSync(join(FIXTURE, f), join(run_dir, f));
   return { dataDir, runDir: run_dir, runId: run_id };
 }
 const fullRun = (r, now = NOW) => {
