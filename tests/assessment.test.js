@@ -90,3 +90,16 @@ test('a repeated origin check with unchanged facts does not invalidate the asses
   o.snapshots[0].origin.closed_signal = true;
   assert.notEqual(assessmentHash(o, p), a.input_hash);
 });
+
+test('a mirror without an original has unknown fit and no unsupported language evidence', () => {
+  const { o, p, a } = sample({ text: 'Сбор требований и моделирование процессов в BPMN.', assessment: {},
+    raw: { is_aggregator: true, origin: { url: null } }, profile: { vacancy_languages: ['ru', 'en'] } });
+  const assessment = { ...a, role: 'unknown', requirements: 'unknown', evidence: [] };
+  const result = evaluate(o, p, now, assessment);
+  assert.equal(result.decision, 'needs_review');
+  assert.ok(result.review_reasons.includes('origin-not-found'));
+  assert.ok(result.review_reasons.includes('language-unknown'));
+  assert.ok(!result.review_reasons.includes('assessment-invalid'));
+  assessment.evidence.push({ snapshot_id: o.id, criterion: 'language', term: 'ru', classification: 'unknown', quote: 'Сбор требований' });
+  assert.ok(evaluate(o, p, now, assessment).review_reasons.includes('assessment-invalid'));
+});

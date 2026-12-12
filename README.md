@@ -52,6 +52,7 @@ ln -s ~/Documents/Repositories/job-searcher-skill ~/.cursor/skills/job-searcher
 
 ```bash
 npm run benchmark   # локальный замер дедупликации
+node tests/quality.js   # полнота и точность на размеченной выборке из 60 случаев
 npm test     # node --test "tests/**/*.test.js", офлайн, без зависимостей
 ```
 

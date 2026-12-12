@@ -1,10 +1,10 @@
-# Offline verification
+# Search verification
 
 Run `npm test` and `npm run benchmark` from the repository root. Tests use Node's built-in runner, synthetic data and temporary directories. No network access or npm installation is required.
 
 ## 2026-12-12 · Node v22.18.0
 
-The starting revision `c61e9f4` passed 267 tests. The handoff revision `5691269` passed 346. The reviewed implementation at `c13f9a6` passed 370 with zero failures or skips. The skill validator passed for the repository and the Cursor symlink.
+The starting revision `c61e9f4` passed 267 tests. The handoff revision `5691269` passed 346. Revision `c13f9a6` passed 370. The final suite passed 377 with zero failures or skips. The skill validator passed for the repository and the Cursor symlink.
 
 - The 60 labelled cases in `tests/fixtures/search-cases.js` measure the CLI with supplied synthetic assessments. The original implementation matched 49 labels. The reviewed CLI matched all 60.
 - The empty CLI run covers separate commands through finish, including a second day with changed criteria and an added channel. A separate test covers a plan with no scheduled work.
@@ -36,18 +36,38 @@ Three independent Codex sessions each received an isolated installation and the 
 | Incorrect blocks | 0 |
 | Drafts / sent | 5 / 0 |
 
-All three sessions initially reported two passes. The CLI failed to associate declined Russian phrases with confirmed profile skills. Evaluators corrected the annotations during the same run. Final decisions agreed on all 14 cards. The updated contract lets an agent cite the exact profile spelling separately in `profile_term`. Replaying the final assessments through the revised CLI preserved all 42 decisions. The trials started with collected cards. Live source coverage, browsing speed and Cursor Agent behavior remain unmeasured.
+All three Codex sessions initially reported two passes. The CLI failed to associate declined Russian phrases with confirmed profile skills. Evaluators corrected the annotations during the same run. Final decisions agreed on all 14 cards. The updated contract lets an agent cite the exact profile spelling separately in `profile_term`. Replaying the final assessments through the revised CLI preserved all 42 decisions. These trials started with collected cards.
+
+### Cursor acceptance on 12 December 2026
+
+Three fresh Cursor Agent chats received separate copies of the same 14 synthetic cards, the synthetic profile and the installed skill, without expected answers. Collection and deduplication ran locally before the handoff. Each agent wrote assessments and later drafts. The local CLI evaluated the results, rendered the reports and finished on isolated copies. Repeating finish preserved each result.
+
+| Trial | Pass / review / block | Validated final quotes | Drafts / sent |
+|---|---|---:|---|
+| 1 | 5 / 4 / 5 | 72 | 5 / 0 |
+| 2 | 5 / 4 / 5 | 70 | 5 / 0 |
+| 3 | 5 / 4 / 5 | 73 | 5 / 0 |
+
+Trial 2 initially used an invalid language classification on a mirror without an original. The CLI kept it in review and counted one invalid assessment. After clarifying the instructions the agent corrected the record without seeing its label. No decision changed. All final quotes matched their own snapshots. The five blocking reasons were two unrelated professions, one geographic exclusion, a mandatory language and a required blocked technology. All 42 decisions matched the labels. The original evaluator without the new annotations matched 6/14 on these inputs.
+
+### Read-only field checks
+
+The agent ran three bounded searches with the user's search settings in Cursor. Each stopped at the agreed sample limit and was recorded as partial. A truncated public fetch justified retrying the page in the integrated browser. Two suggestions below a zero-result heading were kept separate from actual query matches. Conflicting visible and structured dates prompted a clarification in the collection guide.
+
+Both evaluators excluded the same six sampled cards using the recorded facts and extracts. This sample contained no suitable jobs, so it cannot measure live recall or precision. The measured improvement comes from the labelled sets. Comparing navigation times with previous full searches would be misleading because the scopes differ.
+
+The old ledger was checked against the current query-level plan locally. Missing evidence now keeps the relevant window open. Replaying three archived observation sets with both deduplicators preserved every observation ID. Median processing times for identical inputs went from 496.8 to 37.9 ms, 158.8 to 19.3 ms and 168.7 to 19.1 ms. No personal profiles, live search files, chat transcripts or browser data are stored in the repository.
 
 ## Performance
 
 Median times in milliseconds over three warm deduplication runs, with a different employer per vacancy.
 
-| Records | Starting revision | Reviewed CLI |
-|---:|---:|---:|
-| 250 | 26.7 | 3.7 |
-| 500 | 103.5 | 5.6 |
-| 1,000 | 377.4 | 11.3 |
-| 5,000 | 9,229.9 | 54.0 |
+| Records | Starting revision | c13f9a6 | Final review |
+|---:|---:|---:|---:|
+| 250 | 26.7 | 3.7 | 4.1 |
+| 500 | 103.5 | 5.6 | 6.4 |
+| 1,000 | 377.4 | 11.3 | 11.9 |
+| 5,000 | 9,229.9 | 54.0 | 58.7 |
 
 Run these additional workloads in separate processes.
 
