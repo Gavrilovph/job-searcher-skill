@@ -17,9 +17,9 @@ Implementation: `scripts/dedup.js` (`dedupVacancies`, `identityKeys`, `similarit
 
 Two **different ids of the same platform** are never merged, even if a URL or ATS key links them — the attempt is reported in `stats.blocked_merges`. Several Telegram/Threads posts may point to one vacancy and do merge with it.
 
-**Exception — Telegram / Threads reposts** (`isRepost`, `dedup_confidence: 'text_match'`). Channels repost one vacancy as separate posts, often without a company, so no key links them. Two posts merge only when all hold: both are `telegram`/`threads`; normalised titles are equal; publication dates ≤ 7 days apart; companies, if both are set, are equal; external job links in the text (`linkedin.com/jobs/view/<id>`, `hirehi.ru/…-<id>`, `hh.ru/vacancy/<id>`), if both have any, share at least one; post text without URLs, emoji and punctuation (`cleanPostText`) has trigram similarity ≥ 0.85. Measured on real runs: reposts 0.85–0.99, digests and template posts of different vacancies ≤ 0.83. The merge goes through the same join, so a user «different» link forbids it and platform-id clashes are still blocked.
+**Posts and mirrors.** A checked origin URL can connect a mirror to its original. Near-identical Telegram or Threads texts in a seven-day window only flag possible duplicates. Different external job IDs prevent a repost match. The CLI indexes candidate pairs by normalized company or post title and retains all snapshots.
 
-**Similarity never merges** (outside the repost exception). Same company (Unicode-normalised, legal forms stripped) + same or similar title (trigram ≥ 0.85) marks both opportunities with `possible_duplicates[]` and the signals, unless facts contradict: different location, comparable salaries (same currency and period) differing > 10 %, publication dates > 30 days apart, same platform with different ids and different descriptions. The report shows possible duplicates with «возможный дубль»; the user decides (feedback can confirm or forbid a merge).
+**Similarity never merges**. Same company (Unicode-normalised, legal forms stripped) + same or similar title (trigram ≥ 0.85) marks both opportunities with `possible_duplicates[]` and the signals, unless facts contradict: different location, comparable salaries (same currency and period) differing > 10 %, publication dates > 30 days apart, same platform with different ids and different descriptions. The report shows possible duplicates with «возможный дубль»; the user decides (feedback can confirm or forbid a merge).
 
 ## URL normalisation
 
@@ -27,12 +27,12 @@ Only tracking parameters are removed (`utm_*`, `gclid`, `fbclid`, `yclid`, `ref`
 
 ## Opportunity record
 
-The representative is chosen independently of input order: original (not a repost) → platform over Telegram/Threads → longest description → id. Its fields are copied unchanged. Added fields:
+The representative is chosen independently of input order: original before reposts and mirrors → platform over Telegram/Threads → longest description → id. Its fields are copied unchanged. Added fields:
 
 | Field | Meaning |
 |---|---|
 | `opportunity_id`, `identity_keys[]`, `member_ids[]` | identity of the group |
-| `dedup_confidence` | `confirmed` (shared key), `text_match` (repost exception), `user_confirmed` (feedback), `null` (single record) |
+| `dedup_confidence` | `confirmed` (shared key), `user_confirmed` (feedback), `null` (single record) |
 | `snapshots[]` | every source record in full (descriptions, dates, contacts with provenance) |
 | `seen_in[]` | short source list for the report (links incl. `tg_message_link`) |
 | `published_at_earliest`, `source_posted_at_latest` | derived dates; originals stay in snapshots |
@@ -45,7 +45,7 @@ Properties guaranteed by tests: no record lost, input order irrelevant, re-runni
 
 ## History and user state
 
-History entries: `{source_id, source_vacancy_id, url?, company?, title?, state}` with `state` ∈ `seen | reviewed | dismissed | applied` (separate from identity). `historyFromProfile()` also reads legacy fields: `applied_ids` (hh) and `{platform}_applied_ids` → `applied`, `manual_reviewed` → `dismissed`, legacy ids like `hh_123` / `123`+`platform`.
+Previous visible decisions from vacancies.jsonl are indexed by identity keys. Profile history entries: `{source_id, source_vacancy_id, url?, company?, title?, state}` with `state` ∈ `seen | reviewed | dismissed | applied` (separate from identity). `historyFromProfile()` also reads legacy fields: `applied_ids` (hh) and `{platform}_applied_ids` → `applied`, `manual_reviewed` → `dismissed`, legacy ids like `hh_123` / `123`+`platform`.
 
 What the state does (applied in `evaluate`): `applied` → never listed for a response again; `dismissed` → hidden only on an identity match; `seen`/`reviewed` → shown with 👁. A similarity-only history match never hides anything.
 

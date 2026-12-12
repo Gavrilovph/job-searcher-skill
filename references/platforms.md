@@ -62,11 +62,7 @@ Priority logic (determined dynamically by profession + geo). Select the most rel
 
 **Level 3 — Telegram channels** (live, active — see `modes/telegram.md`)
 
-**hirify.me specifics:** AI-powered job matching platform. Supports resume upload and automatic vacancy matching. Check the personal feed on each run (login required). URL: https://hirify.me/
-
-**jobtoo.ru specifics:** Open https://jobtoo.ru/, search by user's profession keywords (from profile `keywords`) with remote filter.
-
-**talent-move.ru specifics:** Open https://talent-move.ru/, search by user's profession keywords (from profile `keywords`) with remote filter.
+Use the capability registry for access and pagination hints. Apply work-format filters only from the profile.
 
 **ArbiHunter specifics:** Open https://arbihunter.com, search by profession keywords. Особенно актуален для digital, affiliate, AI-специалистов.
 

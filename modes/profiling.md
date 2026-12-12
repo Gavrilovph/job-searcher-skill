@@ -20,7 +20,7 @@ Please reply / Напишите:
 English / Русский / Español / Deutsch / Français / 中文 / Other — specify
 ```
 
-Save the chosen language as `language: [value]` in the profile. **Use this language for ALL subsequent messages, onboarding questions and reports — without exception.** Cover letter drafts are written in the language of the vacancy (`references/cover-letter.md`), independently of this setting.
+Save the chosen language as `language: [value]` in the profile. Use this language in messages and summaries. Explain that the current report template has Russian headings. Cover letter drafts are written in the language of the vacancy (`references/cover-letter.md`), independently of this setting.
 
 ### Step 0b: Security self-audit
 
@@ -92,7 +92,9 @@ After the user responds:
 - Profile link → open in browser, read, extract data
 - Save everything to the profile (see «Where the profile lives» in the main file), including:
   - `job_title: [value]` — the user's own name for their profession
-  - `keywords: [list]` — search keywords
+  - `keywords: [list]`
+  - `role_aliases` for alternative titles and `skills` for confirmed skills
+  - `threads_queries` and `threads_accounts` for desired searches and accounts — search keywords
   - `geo_preference: [value]` — where they work from
   - `geo_exclusions: [list]` — geographic restrictions to exclude; use the token `RU-only` for «remote only inside Russia» (the filter recognises exactly this token)
   - `geo_inclusions: [list or "any"]` — geographic restrictions to include

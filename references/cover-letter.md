@@ -1,6 +1,6 @@
 # Cover letter drafts (Stage 1)
 
-Drafts only. The skill never submits a letter, never sends a message and never uploads a resume (see «Execution policy» in `SKILL.md`). Every `pass` vacancy gets a draft in `apply_results.json` (`cover_letter_draft`); `needs_review` ones optionally. The report shows the texts in the section «Черновики писем», linked from «Как откликнуться» as «письмо ↓N», for the user to paste.
+Drafts only. The skill never submits a letter, never sends a message and never uploads a resume (see «Execution policy» in `SKILL.md`). Copy the current opportunity_id and draft_hash from the evaluated result. Every `pass` vacancy gets a draft in `apply_results.json` (`cover_letter_draft`); `needs_review` ones optionally. The report shows the texts in the section «Черновики писем», linked from «Как откликнуться» as «письмо ↓N», for the user to paste.
 
 ## Language
 

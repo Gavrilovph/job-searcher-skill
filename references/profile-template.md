@@ -10,6 +10,7 @@ security_checked: false
 
 ## Search profile
 job_title:                         # the user's own name for their profession
+role_aliases: []                   # alternative titles to include in search
 keywords: []                       # search keywords, any language
 geo_preference:                    # where the user works from
 geo_exclusions: []                 # e.g. [RU-only]
@@ -24,6 +25,12 @@ work_permit_countries: []
 ## Freshness and cadence
 max_vacancy_age_days: 30           # platforms
 telegram_vacancy_max_age_days: 30
+threads_vacancy_max_age_days: 30
+batch_size: 20
+link_check_ttl_hours: 24
+daily_overlap_days: 3
+full_rescan_interval_days: 7
+telegram_overlap_posts: 20
 discovery_interval_days: 7         # full search for new channels/platforms
 
 ## Threads (modes/threads.md)
@@ -37,13 +44,13 @@ user_blockers_tech: []             # block only if required / part of duties
 user_blockers_global: []           # block anywhere in the text
 role_exclusions: []                # block by title
 employer_exclusions: []            # block by company (legal forms ignored)
-semantic_rules: []                 # free-text rules applied by the LLM by meaning, e.g. «Angular as the main stack»; can only downgrade a decision, with a verbatim quote
+semantic_rules: []                 # free-text rules applied by the LLM by meaning, e.g. «Angular as the main stack»; requires a verbatim quote in assessments.json
 show_no_salary: yes
 salary_floor:                      # the skill asks per run if empty
 salary_currency:                   # ISO code, e.g. RUB
 salary_period: month               # month / year
 salary_gross:                      # yes = floor is before tax, no = after; empty = not compared
-fx_rates:                          # optional manual override: {date, source, base: RUB, rates: {USD: 90.5}}; empty = the run snapshot takes today's CBR rate (modes/orchestrator.md Step 0a)
+fx_rates:                          # optional manual override: {date, source, base: RUB, rates: {USD: 90.5}}; empty = the run snapshot takes today's CBR rate (modes/orchestrator.md)
 cover_letter_title_exclusions: []
 
 ## Ranking (references/filters.md «Ranking»)
