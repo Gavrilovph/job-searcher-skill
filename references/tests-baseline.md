@@ -1,20 +1,53 @@
 # Offline verification
 
-Run `npm test` and `npm run benchmark` from the repository root. Tests use Node's built-in runner, synthetic data and temporary directories. No live sessions, external packages or network access are required.
+Run `npm test` and `npm run benchmark` from the repository root. Tests use Node's built-in runner, synthetic data and temporary directories. No network access or npm installation is required.
 
 ## 2026-12-12 · Node v22.18.0
 
-The starting revision c61e9f4 passed 267 tests. The refactored pipeline passed 346 tests with zero failures or skipped cases. Re-run these commands when changing behavior.
+The starting revision `c61e9f4` passed 267 tests. The handoff revision `5691269` passed 346. The reviewed implementation at `c13f9a6` passed 370 with zero failures or skips. The skill validator passed for the repository and the Cursor symlink.
 
-The labelled set in `tests/fixtures/search-cases.js` covers matches, adjacent and unrelated roles, conflicting technology requirements, location and languages, aggregator origins, missing evidence and user history. The starting implementation agreed with 49 of 60 labels. The new CLI agreed with 60 of 60 when replaying the supplied synthetic assessments. This measures decision logic. Live extraction and model consistency still require independent evaluation.
+- The 60 labelled cases in `tests/fixtures/search-cases.js` measure the CLI with supplied synthetic assessments. The original implementation matched 49 labels. The reviewed CLI matched all 60.
+- The empty CLI run covers separate commands through finish, including a second day with changed criteria and an added channel. A separate test covers a plan with no scheduled work.
+- Recovery tests interrupt a child process at 15 points in finish and compare a retry with a clean run. Other tests exercise concurrent init, stale takeover, midnight, six-phase legacy manifests, changed inputs, missing drafts and corrupt JSONL.
+- The original CLI at `c61e9f4` also completed a temporary fixture run. The reviewed CLI read its metrics, left its files intact and recognized four historical matches in the next run.
 
-The median deduplication time over three warm runs on 1,000 distinct employers was 377.4 ms before and 10.8 ms after grouping candidates. For 5,000 it was 9,229.9 ms and 56.5 ms. Timing is machine dependent. Large same-employer groups still require pair comparisons.
+## Blind assessment exercise
+
+Three independent Codex sessions each received an isolated installation and the same 14 synthetic cards. To repeat the exercise, export only `profile` and `cards` from `tests/fixtures/agent-sample.js` into clean workspaces. Keep the fixture code and `expected` map outside each evaluator's workspace. Use 2026-12-10, one completed HH query and a read-only offline handoff after collect. Compare the decisions in filtered_vacancies.json with `expected` by opportunity_id before cleanup.
+
+| Metric | Each final run |
+|---|---:|
+| Pass / review / block | 5 / 4 / 5 |
+| Expected passes retained in pass or review | 5/5 |
+| All expected visible results retained | 9/9 |
+| Precision of pass | 5/5 |
+| Incorrect blocks | 0 |
+| Drafts / sent | 5 / 0 |
+
+All three sessions initially reported two passes. The CLI failed to associate declined Russian phrases with confirmed profile skills. Evaluators corrected the annotations during the same run. Final decisions agreed on all 14 cards. The updated contract lets an agent cite the exact profile spelling separately in `profile_term`. Replaying the final assessments through the revised CLI preserved all 42 decisions. The trials started with collected cards. Live source coverage, browsing speed and Cursor Agent behavior remain unmeasured.
+
+## Performance
+
+Median times in milliseconds over three warm deduplication runs, with a different employer per vacancy.
+
+| Records | Starting revision | Reviewed CLI |
+|---:|---:|---:|
+| 250 | 26.7 | 3.7 |
+| 500 | 103.5 | 5.6 |
+| 1,000 | 377.4 | 11.3 |
+| 5,000 | 9,229.9 | 54.0 |
+
+Run these additional workloads in separate processes.
+
+- `node tests/benchmark-stress.js company` measured 464.8 ms before reusing comparison data and 61.8 ms afterwards for 500 records at one employer. Large groups still require pairwise comparisons.
+- `node tests/benchmark-stress.js history` rewrote 25,000 observations (49.7 MiB). Process peak RSS fell from 417.9 to 69.8 MiB and rewrite time from 347.3 to 189.7 ms. The CLI still scans the file and keeps a set of prior visible identity keys during deduplication.
+
+Timings and process memory depend on the machine and data.
 
 ## Intentional behavior changes
 
-- Legacy T-38 now goes to review for a generic role. Explicit mismatches require quoted evidence.
-- A short original description may be valid. A template or missing description cannot pass.
-- Overlapping required and optional occurrences are evaluated independently.
-- Similar social posts without confirmed shared identity are candidates, not automatic merges.
-- Language tests replay the agent's language observations alongside explicit requirement checks.
-- Recovery tests cover missing assessments, missing letters, changed inputs, stale copies, retry and corrupt history. Reports retain eight sections and require current drafts for all passes.
+- Legacy T-38 goes to review for a generic role. A mismatch requires evidence from the body.
+- A short original description may be valid. A missing description, uncertain route or unverified contact requires review.
+- Required and optional occurrences are checked separately. Conflicting interpretations of a semantic rule require review.
+- Similar social posts without confirmed identity remain separate candidates. Distinct snapshot URLs can require separate checks.
+- Reports retain eight sections. The summary counts only passes as ready for manual response. The manual table also contains results that need review.
